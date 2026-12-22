@@ -10,7 +10,7 @@ help:
 > @echo "make docs-clean - delete the built docs"
 
 docs:
-> $(SPHINX) -W --keep-going -b html docs docs/_build/html
+> $(SPHINX) -E -W --keep-going -b html docs docs/_build/html
 
 docs-open: docs
 > xdg-open docs/_build/html/index.html
