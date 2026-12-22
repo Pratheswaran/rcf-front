@@ -20,3 +20,9 @@ RCF-Front Engineering Documentation
 
    04_verification/test_spec
    04_verification/traceability
+
+.. toctree::
+   :maxdepth: 1
+   :caption: Decisions
+
+   adr/index
