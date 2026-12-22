@@ -3,8 +3,20 @@ RCF-Front Engineering Documentation
 
 .. toctree::
    :maxdepth: 2
-   :caption: Contents
+   :caption: Item Definition
+
+   00_item_definition/item_definition
+   00_item_definition/odd
+
+.. toctree::
+   :maxdepth: 2
+   :caption: Requirements
 
    02_requirements/system_reqs
+
+.. toctree::
+   :maxdepth: 2
+   :caption: Verification
+
    04_verification/test_spec
    04_verification/traceability
