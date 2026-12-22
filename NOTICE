@@ -1,0 +1,7 @@
+RCF-Front - Copyright 2026 Pratheswaran. Code licensed under Apache-2.0 (see LICENSE).
+
+Datasets are NOT included in this repository and keep their own licenses:
+- nuScenes (incl. CAN bus expansion): CC BY-NC-SA 4.0 - https://www.nuscenes.org
+- MAN TruckScenes: CC BY-NC-SA 4.0 - https://www.man.eu/truckscenes
+- View-of-Delft: non-commercial research use - https://viewofdelft-dataset.tudelft.nl
+Model weights trained on these datasets are for non-commercial research only.

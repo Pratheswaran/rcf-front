@@ -1,0 +1,25 @@
+# ROS 2 / colcon
+ros2_ws/build/
+ros2_ws/install/
+ros2_ws/log/
+# Python
+__pycache__/
+*.pyc
+.venv/
+*.egg-info/
+# Data and large artifacts (never commit)
+data/
+*.mcap
+*.db3
+*.onnx
+*.engine
+*.pt
+*.pth
+checkpoints/
+outputs/
+# Docs build
+docs/_build/
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
