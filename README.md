@@ -2,6 +2,8 @@
 
 **Degradation-aware camera + 4D radar fusion with vehicle-dynamics ego-motion**: deployed as a C++ ROS 2 + TensorRT pipeline and validated through real-data replay and CARLA closed-loop SIL.
 
+[![docs](https://github.com/Pratheswaran/rcf-front/actions/workflows/docs.yml/badge.svg)](https://github.com/Pratheswaran/rcf-front/actions/workflows/docs.yml) · **[Engineering docs](https://pratheswaran.github.io/rcf-front)** (requirements, ODD, ADRs, traceability)
+
 > 🚧 **Status:** Week 1 of 14, project scaffolding. Target v1.0: April 2027.
 
 ## What this project demonstrates
