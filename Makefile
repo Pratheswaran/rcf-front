@@ -46,5 +46,10 @@ DOCKER_RUN_RW = docker run --rm -i --user $$(id -u):$$(id -g) -e HOME=/tmp \
   -e PYTHONPATH=/workspace/perception \
   -v $(CURDIR):/workspace -v $(HOME)/datasets:/datasets_rw -w /workspace
 .PHONY: docker-run-rw
-docker-run-rw:
+docker-run-rw: disk-check
 > $(DOCKER_RUN_RW) $(IMAGE) bash -c '$(CMD)'
+
+# ---- Disk budget guard (runs before every writable data job) ----
+.PHONY: disk-check
+disk-check:
+> python3 tools/data/disk_budget_check.py

@@ -1,0 +1,14 @@
+{
+  "min_free_gb": 15,
+  "watch_path": "~",
+  "items": [
+    {"name": "nuScenes raw (mini + front extracts)", "path": "~/datasets/nuscenes", "budget_gb": 22},
+    {"name": "Training caches", "path": "~/datasets/cache", "budget_gb": 10},
+    {"name": "View-of-Delft", "path": "~/datasets/vod", "budget_gb": 20},
+    {"name": "TruckScenes mini", "path": "~/datasets/truckscenes", "budget_gb": 10},
+    {"name": "CARLA 0.9.16", "path": "~/carla", "budget_gb": 25},
+    {"name": "MCAP replay bags", "path": "~/rcf-front/outputs/mcap", "budget_gb": 10},
+    {"name": "Checkpoints, engines, logs", "path": "~/rcf-front/checkpoints", "budget_gb": 10},
+    {"name": "Docker images and cache", "docker": true, "budget_gb": 25}
+  ]
+}
