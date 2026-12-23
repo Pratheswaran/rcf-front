@@ -60,7 +60,8 @@ def main() -> int:
     total = stats.kept_bytes + stats.skipped_bytes
     print(f"\nDone in {stats.seconds:.0f} s: kept {stats.kept_files} files ({stats.kept_bytes / 1e9:.2f} GB), "
           f"resumed {stats.resumed_files}, discarded {stats.skipped_bytes / 1e9:.2f} GB "
-          f"({stats.skipped_bytes / total:.0%} of the archive)" if total else "\nNothing matched.")
+          f"({stats.skipped_bytes / total:.0%} of the files not already on disk)" if total else
+          f"\nNothing new to keep (resumed {stats.resumed_files} files already on disk).")
     if stats.rejected:
         print(f"Rejected {len(stats.rejected)} unsafe paths, e.g. {stats.rejected[:3]}")
         status = "rejected_paths"
