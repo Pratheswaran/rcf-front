@@ -59,8 +59,9 @@ Ego-motion and radar pre-processing
    :rationale: Uncompensated Doppler makes static objects look like moving ones.
 
    The system shall compensate each radar detection's radial velocity for ego
-   motion, including the lever-arm effect of the radar mounting position, with
-   an RMSE of at most 0.1 m/s against the dataset's compensated reference values.
+   motion, including the lever-arm effect of the radar mounting position, such that
+   the residual radial velocity of stationary detections has an RMS of at most 0.1 m/s
+   while the vehicle is moving (verification method changed in ADR-0010).
 
 .. req:: Radar-camera time alignment
    :id: REQ_SYS_006
