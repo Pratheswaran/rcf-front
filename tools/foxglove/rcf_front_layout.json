@@ -1,0 +1,154 @@
+{
+  "configById": {
+    "Image!1iz247o": {
+      "imageMode": {
+        "imageTopic": "/camera/front/image/compressed"
+      },
+      "cameraState": {
+        "distance": 20,
+        "perspective": true,
+        "phi": 60,
+        "target": [
+          0,
+          0,
+          0
+        ],
+        "targetOffset": [
+          0,
+          0,
+          0
+        ],
+        "targetOrientation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "thetaOffset": 60,
+        "fovy": 45,
+        "near": 0.5,
+        "far": 5000
+      },
+      "followMode": "follow-pose",
+      "scene": {},
+      "transforms": {},
+      "topics": {},
+      "layers": {},
+      "publish": {
+        "type": "point",
+        "poseTopic": "/move_base_simple/goal",
+        "pointTopic": "/clicked_point",
+        "poseEstimateTopic": "/initialpose",
+        "poseEstimateXDeviation": 0.5,
+        "poseEstimateYDeviation": 0.5,
+        "poseEstimateThetaDeviation": 0.26179939
+      },
+      "synchronize": false
+    },
+    "Tab!1n28bh5": {
+      "activeTabIdx": 0,
+      "tabs": [
+        {
+          "title": "Scene",
+          "layout": "3D!568hb1"
+        },
+        {
+          "title": "Transforms",
+          "layout": "TransformTree!69tmd1"
+        }
+      ]
+    },
+    "3D!568hb1": {
+      "topics": {
+        "/radar/front/points": {
+          "visible": true,
+          "colorField": "vx_comp",
+          "colorMode": "colormap",
+          "colorMap": "turbo",
+          "pointSize": 8
+        },
+        "/perception/gt_boxes": {
+          "visible": true
+        },
+        "/camera/front/camera_info": {
+          "visible": true
+        }
+      },
+      "layers": {
+        "73d07467-1b2b-4d4b-bb2a-585f87cb4f17": {
+          "layerId": "foxglove.Grid",
+          "instanceId": "73d07467-1b2b-4d4b-bb2a-585f87cb4f17"
+        }
+      },
+      "cameraState": {
+        "perspective": true,
+        "target": [
+          0,
+          0,
+          0
+        ],
+        "targetOrientation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "fovy": 45,
+        "near": 0.5,
+        "far": 5000
+      },
+      "followMode": "follow-pose",
+      "scene": {},
+      "transforms": {},
+      "publish": {
+        "type": "point",
+        "poseTopic": "/move_base_simple/goal",
+        "pointTopic": "/clicked_point",
+        "poseEstimateTopic": "/initialpose",
+        "poseEstimateXDeviation": 0.5,
+        "poseEstimateYDeviation": 0.5,
+        "poseEstimateThetaDeviation": 0.26179939
+      },
+      "synchronize": false,
+      "imageMode": {}
+    },
+    "TransformTree!69tmd1": {},
+    "Tab!1mvml79": {
+      "activeTabIdx": 0,
+      "tabs": [
+        {
+          "title": "Overview",
+          "layout": {
+            "direction": "column",
+            "first": "Image!1iz247o",
+            "second": {
+              "direction": "column",
+              "first": "Tab!1n28bh5",
+              "second": "Plot!2ldp0zn",
+              "splitPercentage": 57.14285714285714
+            },
+            "splitPercentage": 28.57142857142857
+          }
+        }
+      ]
+    },
+    "Plot!2ldp0zn": {
+      "paths": [
+        {
+          "timestampMethod": "receiveTime",
+          "value": "/vehicle/twist.twist.linear.x",
+          "enabled": true,
+          "color": "#f5774d",
+          "id": "4a5ca289-63b4-44b1-bcf0-d56e47093fae",
+          "label": "speed [m/s]"
+        }
+      ]
+    }
+  },
+  "layout": "Tab!1mvml79",
+  "globalVariables": {},
+  "playbackConfig": {
+    "speed": 1
+  },
+  "userNodes": {}
+}
