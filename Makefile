@@ -40,3 +40,11 @@ test:
 
 docker-check:
 > $(DOCKER_RUN) $(IMAGE) bash -c 'source /opt/ros/humble/setup.bash && echo "ROS_DISTRO=$$ROS_DISTRO" && python -c "import torch; print(\"torch\", torch.__version__, \"| CUDA:\", torch.cuda.is_available(), \"|\", torch.cuda.get_device_name(0))" && python -c "from nuscenes.nuscenes import NuScenes; n = NuScenes(\"v1.0-mini\", \"/datasets/nuscenes\", verbose=False); print(\"nuScenes-mini scenes:\", len(n.scene))"'
+
+# ---- Data extraction (writable datasets mount, stdin attached for pipes) ----
+DOCKER_RUN_RW = docker run --rm -i --user $$(id -u):$$(id -g) -e HOME=/tmp \
+  -e PYTHONPATH=/workspace/perception \
+  -v $(CURDIR):/workspace -v $(HOME)/datasets:/datasets_rw -w /workspace
+.PHONY: docker-run-rw
+docker-run-rw:
+> $(DOCKER_RUN_RW) $(IMAGE) bash -c '$(CMD)'
