@@ -16,6 +16,12 @@ RCF-Front Engineering Documentation
 
 .. toctree::
    :maxdepth: 2
+   :caption: Data
+
+   05_data/nuscenes_front_mini
+
+.. toctree::
+   :maxdepth: 2
    :caption: Verification
 
    04_verification/test_spec
