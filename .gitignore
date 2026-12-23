@@ -8,7 +8,7 @@ __pycache__/
 .venv/
 *.egg-info/
 # Data and large artifacts (never commit)
-data/
+/data/
 *.mcap
 *.db3
 *.onnx
