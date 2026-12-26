@@ -49,3 +49,23 @@ Test Specification
    frozen wheels) and run the monitor against radar Doppler speed (``tools/ego/consistency_study.py``).
    Pass if no condition is flagged unless the speeds differ by more than 0.5 m/s for longer than 1 s, and
    every such condition is flagged. nuScenes-mini result: 50/50 correct, 2 s slip flagged after 1.03 to 1.13 s.
+
+.. test:: Four-class detection in the forward zone
+   :id: TEST_SYS_009
+   :status: passed (nuScenes trainval, val split)
+   :verifies: REQ_SYS_009
+
+   Train on the official nuScenes train split and evaluate on all 6,019 validation keyframes in the
+   forward zone (0-50 m, +/-32 deg) with ``tools/train/train_bev.py`` (centre-distance AP at 0.5/1/2/4 m).
+   Pass if every class (car, truck/bus, pedestrian, cyclist) is detected with AP > 0 and the fused model
+   is reported per class. Result (fusion run B): car 0.679, truck/bus 0.266, pedestrian 0.321, cyclist 0.184.
+
+.. test:: Vulnerable road user recall versus single-sensor baselines
+   :id: TEST_SYS_010
+   :status: passed (forward zone; corridor-only evaluation pending)
+   :verifies: REQ_SYS_010
+
+   Compute pedestrian + cyclist recall at <= 0.1 false positives per frame for the radar-only,
+   camera-only and fused models on the same validation keyframes (``rcf/eval/detection.py``).
+   Pass if the fused model exceeds both baselines. Result: fusion 0.312, camera 0.194, radar 0.118.
+   Evaluated over the whole forward zone; the requirement's narrower driving corridor is an open item.
