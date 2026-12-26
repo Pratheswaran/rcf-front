@@ -5,6 +5,10 @@ projected into the image feature grid as one-hot depth bins (spread a few cells 
 2D radar has no reliable height). This is the radar-assisted view transform idea (CRN-style), simplified.
 Radar branch: the pillar encoder of the radar baseline.
 Fusion: both BEV maps are concatenated and mixed by a 3x3 conv, then the shared BEV backbone + CenterPoint head.
+Reliability gate (Week 6, optional): a small conv net looks at both BEV maps and predicts, per BEV cell, a
+weight in (0, 1) for each sensor; each map is scaled by its weight before mixing. Trained with modality
+dropout and corruptions, it learns to down-weight a degraded sensor. The last gate map is kept in
+``self.last_gate`` (B, 2, X, Y) for analysis and as a health signal.
 """
 from __future__ import annotations
 
@@ -48,7 +52,7 @@ def radar_depth_prior(points: torch.Tensor, mask: torch.Tensor, K: torch.Tensor,
 
 class FusionBEV(nn.Module):
     def __init__(self, num_classes: int = 4, grid: BevGrid = BevGrid(), pretrained: bool = True,
-                 image_size=IMAGE_SIZE, radar_depth: bool = True):
+                 image_size=IMAGE_SIZE, radar_depth: bool = True, gate: bool = False):
         super().__init__()
         self.grid, self.image_size, self.radar_depth = grid, image_size, radar_depth
         self.cam = CameraLSS(num_classes, grid, pretrained=pretrained, image_size=image_size)
@@ -60,6 +64,13 @@ class FusionBEV(nn.Module):
         self.radar = PointPillarEncoder(grid)
         self.fuse = nn.Sequential(nn.Conv2d(self.cam.c + self.radar.out_ch + 1, 128, 3, padding=1, bias=False),
                                   nn.BatchNorm2d(128), nn.ReLU(inplace=True))
+        self.gate = None
+        if gate:
+            self.gate = nn.Sequential(nn.Conv2d(self.cam.c + self.radar.out_ch + 1, 64, 3, padding=1, bias=False),
+                                      nn.BatchNorm2d(64), nn.ReLU(inplace=True), nn.Conv2d(64, 2, 1))
+            nn.init.zeros_(self.gate[-1].weight)
+            nn.init.constant_(self.gate[-1].bias, 2.0)   # start nearly open (sigmoid(2) = 0.88)
+        self.last_gate = None
         self.cam.backbone = self.cam.backbone.__class__(128)   # BEV backbone now takes the fused map
         self.head = self.cam.head
 
@@ -78,6 +89,11 @@ class FusionBEV(nn.Module):
         with torch.autocast(device_type=images.device.type, enabled=False):
             bev_cam = cam.splat(lifted, cam.frustum_to_ego(K.float(), ego_from_cam.float()))
             bev_radar = self.radar(points, point_mask)
-        fused = self.fuse(torch.cat([bev_cam, bev_radar], dim=1))
+        both = torch.cat([bev_cam, bev_radar], dim=1)
+        if self.gate is not None:
+            w = torch.sigmoid(self.gate(both).float())
+            self.last_gate = w.detach()
+            both = torch.cat([bev_cam * w[:, :1], bev_radar * w[:, 1:]], dim=1)
+        fused = self.fuse(both)
         hm, reg = self.head(cam.backbone(fused))
         return hm, reg, depth_logits

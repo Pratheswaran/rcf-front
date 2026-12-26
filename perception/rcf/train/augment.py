@@ -52,3 +52,26 @@ def repeat_factors(label_sets: Dict[str, Iterable[int]], num_classes: int, thres
     freq = present / n
     cls_r = [max(1.0, math.sqrt(threshold / f)) if f > 0 else 1.0 for f in freq]
     return {k: max([1.0] + [cls_r[int(c)] for c in set(labels)]) for k, labels in label_sets.items()}
+
+
+def robust_augment(sample: dict, rng, cam_drop: float = 0.0, radar_drop: float = 0.0, corrupt: float = 0.0):
+    """Degradation-aware training (Week 6): modality dropout + random corruptions from rcf.corruptions.
+
+    cam_drop    probability of a lost camera frame (black image, no depth supervision)
+    radar_drop  probability of no radar data
+    corrupt     probability of one random non-binary corruption at a random severity 1-5
+    At most one sensor is dropped per sample, so every sample still has something to learn from.
+    """
+    from rcf.corruptions import CORRUPTIONS, apply
+    has_cam = "image" in sample
+    u = rng.random()
+    if has_cam and u < cam_drop:
+        out = apply(sample, "cam_frame_loss", 1, rng)
+        out["depth_target"] = np.full_like(sample["depth_target"], -1)
+        return out
+    if u < cam_drop + radar_drop:
+        return apply(sample, "rad_loss", 1, rng)
+    if rng.random() < corrupt:
+        names = [n for n, c in CORRUPTIONS.items() if not c.binary and (has_cam or c.sensor == "radar")]
+        return apply(sample, names[rng.integers(len(names))], int(rng.integers(1, 6)), rng)
+    return sample

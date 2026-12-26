@@ -128,6 +128,15 @@ def cam_extrinsic(s, pitch_deg, rng):
     return {"ego_from_cam": (s["ego_from_cam"] @ rot_cam_x).astype(np.float32)}
 
 
+def cam_extrinsic_yaw(s, yaw_deg, rng):
+    """Camera yaw differs from calibration (mount drift after impact or windscreen work): objects appear
+    shifted sideways in the bird's-eye view (2 deg is about 1.4 m at 40 m)."""
+    a = np.radians(yaw_deg) * rng.choice([-1, 1])
+    c, sn = np.cos(a), np.sin(a)
+    rot_cam_y = np.array([[c, 0, sn, 0], [0, 1, 0, 0], [-sn, 0, c, 0], [0, 0, 0, 1]], np.float32)  # about image y
+    return {"ego_from_cam": (s["ego_from_cam"] @ rot_cam_y).astype(np.float32)}
+
+
 # ------------------------------------------------------------------------------------------- radar
 def rad_dropout(s, frac, rng):
     """Attenuation (radome dirt, snow, heavy rain): a fraction of detections is lost."""
@@ -221,6 +230,8 @@ CORRUPTIONS: Dict[str, Corruption] = {c.name: c for c in [
                (1, 1, 1, 1, 1), "-", cam_frame_loss, binary=True),
     Corruption("TC-CAM-07", "camera", "cam_extrinsic", "camera pitch differs from calibration (mount drift)",
                (0.25, 0.5, 1.0, 1.5, 2.0), "deg", cam_extrinsic),
+    Corruption("TC-CAM-08", "camera", "cam_extrinsic_yaw", "camera yaw differs from calibration (mount drift)",
+               (0.25, 0.5, 1.0, 1.5, 2.0), "deg", cam_extrinsic_yaw),
     Corruption("TC-RAD-01", "radar", "rad_dropout", "detections lost (radome dirt, snow, heavy rain)",
                (0.2, 0.4, 0.6, 0.8, 0.95), "fraction lost", rad_dropout),
     Corruption("TC-RAD-02", "radar", "rad_loss", "no radar data (sensor or network fault)",

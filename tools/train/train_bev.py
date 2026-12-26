@@ -7,6 +7,11 @@ Examples (inside the dev container):
     python tools/train/train_bev.py --model camera --epochs 10
     python tools/train/train_bev.py --model fusion --epochs 10 --out checkpoints/fusion_plain
     python tools/train/train_bev.py --model fusion --epochs 10 --flip 0.5 --balance --out checkpoints/fusion_aug
+    python tools/train/train_bev.py --model fusion --epochs 10 --flip 0.5 --balance --gate \
+        --cam-drop 0.1 --radar-drop 0.1 --corrupt 0.3 --out checkpoints/fusion_robust
+    python tools/train/train_bev.py --model fusion --epochs 5 --lr 2e-4 --flip 0.5 --balance --gate \
+        --cam-drop 0.1 --radar-drop 0.1 --corrupt 0.3 --init checkpoints/fusion_aug/best.pt \
+        --out checkpoints/fusion_robust_ft
     python tools/train/train_bev.py --model camera --cache /datasets/cache/nuscenes_front_mini_v1 --smoke --epochs 2
 """
 import argparse
@@ -36,13 +41,13 @@ DEPTH_LOSS_WEIGHT = 1.0
 DEFAULTS = {"radar": dict(batch=16, lr=2e-3), "camera": dict(batch=8, lr=5e-4), "fusion": dict(batch=8, lr=5e-4)}
 
 
-def build_model(name, pretrained):
+def build_model(name, pretrained, gate=False):
     if name == "radar":
         from rcf.models.radar_baseline import RadarBaseline
         return RadarBaseline(num_classes=len(CLASS_GROUPS))
     if name == "fusion":
         from rcf.models.fusion import FusionBEV
-        return FusionBEV(num_classes=len(CLASS_GROUPS), pretrained=pretrained)
+        return FusionBEV(num_classes=len(CLASS_GROUPS), pretrained=pretrained, gate=gate)
     from rcf.models.camera_lss import CameraLSS
     return CameraLSS(num_classes=len(CLASS_GROUPS), pretrained=pretrained)
 
@@ -117,6 +122,12 @@ def main() -> None:
     ap.add_argument("--no-pretrained", action="store_true")
     ap.add_argument("--flip", type=float, default=0.0, help="probability of left-right mirror augmentation")
     ap.add_argument("--balance", action="store_true", help="repeat-factor sampling for rare classes")
+    ap.add_argument("--gate", action="store_true", help="fusion only: per-cell reliability gate")
+    ap.add_argument("--cam-drop", type=float, default=0.0, help="probability of a dropped camera frame")
+    ap.add_argument("--radar-drop", type=float, default=0.0, help="probability of dropped radar data")
+    ap.add_argument("--corrupt", type=float, default=0.0, help="probability of a random corruption (sev 1-5)")
+    ap.add_argument("--init", default=None,
+                    help="start from this checkpoint (fine-tuning); new layers such as the gate start fresh")
     ap.add_argument("--out", default=None)
     ap.add_argument("--smoke", action="store_true", help="use the mini splits (mini_train / mini_val)")
     ap.add_argument("--seed", type=int, default=0)
@@ -133,7 +144,10 @@ def main() -> None:
     use_image = args.model in ("camera", "fusion")
     repeat = compute_repeat_factors(args.cache, train_split, out) if args.balance else None
     train_ds = CacheDataset(args.cache, train_split, shuffle=True, seed=args.seed, limit=args.limit_train,
-                            use_image=use_image, flip_prob=args.flip, repeat=repeat)
+                            use_image=use_image, flip_prob=args.flip, repeat=repeat,
+                            robust={"cam_drop": args.cam_drop, "radar_drop": args.radar_drop,
+                                    "corrupt": args.corrupt} if (args.cam_drop or args.radar_drop or args.corrupt)
+                            else None)
     val_ds = CacheDataset(args.cache, val_split, limit=args.limit_val, use_image=use_image)
     n_train = args.limit_train or split_count(args.cache, train_split)
     if repeat and not args.limit_train:
@@ -143,7 +157,18 @@ def main() -> None:
               pin_memory=device.type == "cuda", persistent_workers=args.workers > 0)
     train_loader, val_loader = DataLoader(train_ds, **kw), DataLoader(val_ds, **kw)
 
-    model = build_model(args.model, pretrained=not args.no_pretrained).to(device)
+    if args.gate and args.model != "fusion":
+        raise SystemExit("--gate needs --model fusion")
+    model = build_model(args.model, pretrained=not args.no_pretrained, gate=args.gate)
+    if args.init:
+        init = torch.load(args.init, map_location="cpu", weights_only=False)
+        missing, unexpected = model.load_state_dict(init["model"], strict=False)
+        if unexpected:
+            raise SystemExit(f"--init checkpoint has layers this model lacks: {unexpected[:5]}")
+        print(f"initialised from {args.init} (epoch {init.get('epoch')}, val mAP "
+              f"{init.get('val', {}).get('mAP', float('nan')):.3f}); new layers: "
+              f"{sorted({k.split('.')[0] for k in missing}) or 'none'} ({len(missing)} tensors)")
+    model = model.to(device)
     params = sum(p.numel() for p in model.parameters())
     steps_per_epoch = max(1, math.ceil(n_train / batch_size))
     opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=0.01)
@@ -234,7 +259,8 @@ def main() -> None:
     fig.savefig(out / "curves.png", dpi=110)
 
     b = report["best_val"]
-    print(f"\n{args.model} (flip {args.flip}, balance {args.balance}): {params / 1e6:.2f} M params, {report['mean_epoch_seconds']:.0f} s/epoch "
+    print(f"\n{args.model} (flip {args.flip}, balance {args.balance}, gate {args.gate}, cam-drop {args.cam_drop}, "
+          f"radar-drop {args.radar_drop}, corrupt {args.corrupt}): {params / 1e6:.2f} M params, {report['mean_epoch_seconds']:.0f} s/epoch "
           f"({report['mean_samples_per_second']:.0f} samples/s), peak GPU memory {report['peak_gpu_mem_gb']:.2f} GB")
     print(f"Best epoch {report['best_epoch']}: mAP {b['mAP']:.3f}, VRU recall@0.1FP/frame {b['vru_recall_at_0.1fp']:.3f}")
     print(f"  {'class':<11}{'GT':>7}{'mAP':>7}" + "".join(f"{'AP@' + k:>9}" for k in b["per_class"]["car"]["ap"])

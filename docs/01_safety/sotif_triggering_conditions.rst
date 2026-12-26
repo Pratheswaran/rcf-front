@@ -58,6 +58,11 @@ Severity levels 1-5 are parameter values of the software model. Level 3 is the r
      - camera pitch differs from calibration (mount drift)
      - ``cam_extrinsic``
      - 0.25, 0.5, 1.0, 1.5, 2.0 (deg)
+   * - TC-CAM-08
+     - camera
+     - camera yaw differs from calibration (mount drift)
+     - ``cam_extrinsic_yaw``
+     - 0.25, 0.5, 1.0, 1.5, 2.0 (deg)
    * - TC-RAD-01
      - radar
      - detections lost (radome dirt, snow, heavy rain)
@@ -105,8 +110,10 @@ Modelling notes and limitations
 
 * The models are **approximations** chosen to be reproducible and severity-ordered; none is physically
   calibrated. They test sensitivity, not real-world performance under that weather.
-* **TC-CAM-07** does not change the image: it gives the model a calibration that is off by the given pitch,
-  which is equivalent to the camera having moved after calibration.
+* **TC-CAM-07/08** do not change the image: they give the model a calibration that is off by the given pitch
+  or yaw, which is equivalent to the camera having moved after calibration. Pitch barely affects a
+  bird's-eye-view detector (first robustness run: 0.98 retention at 2 deg); yaw shifts objects sideways and
+  was added after that run.
 * **TC-RAD-05** adds a velocity error along each detection's line of sight, which is what a wrong ego speed
   does to Doppler compensation. **TC-RAD-06** rotates detections and velocities about the approximate radar
   mount (x = 3.4 m).

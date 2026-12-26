@@ -123,5 +123,8 @@ class CameraLSS(nn.Module):
 
 
 def depth_loss(depth_logits: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
-    """Cross-entropy over depth bins on feature cells that have a lidar point."""
+    """Cross-entropy over depth bins on feature cells that have a lidar point (0 if no cell has one, e.g. a
+    batch in which every camera frame was dropped)."""
+    if not (target >= 0).any():
+        return depth_logits.float().sum() * 0.0
     return F.cross_entropy(depth_logits.float(), target, ignore_index=-1)

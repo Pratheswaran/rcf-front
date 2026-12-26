@@ -71,3 +71,39 @@ def test_repeat_factors_favour_rare_classes():
     sets.update({f"bike{i}": [0, 3] for i in range(10)})
     r = repeat_factors(sets, 4, threshold=0.3)
     assert r["car0"] == 1.0 and r["bike0"] == pytest.approx(np.sqrt(0.3 / 0.1))
+
+
+def test_gated_fusion_forward_backward_and_gate_map():
+    model = FusionBEV(pretrained=False, image_size=(64, 128), gate=True)
+    img = torch.randint(0, 255, (2, 3, 64, 128), dtype=torch.uint8)
+    Kt = torch.tensor([[100.0, 0, 64], [0, 100.0, 32], [0, 0, 1]]).expand(2, 3, 3)
+    Tt = torch.from_numpy(_mount(0.0)).expand(2, 4, 4)
+    pts = torch.rand(2, 30, 8) * 20
+    hm, reg, dl = model(img, Kt, Tt, pts, torch.ones(2, 30, dtype=torch.bool))
+    assert model.last_gate.shape == (2, 2, 128, 128)
+    assert torch.allclose(model.last_gate, torch.full_like(model.last_gate, torch.sigmoid(torch.tensor(2.0))))
+    (hm.mean() + reg.mean() + dl.mean()).backward()
+    assert model.gate[-1].weight.grad is not None
+
+
+def test_robust_augment_drops_one_sensor_and_masks_depth():
+    import numpy as np
+    from rcf.train.augment import robust_augment
+    s = {"image": np.full((3, 8, 16), 100, np.uint8), "ego_from_cam": np.eye(4, dtype=np.float32),
+         "radar": np.ones((10, 8), np.float32), "depth_target": np.zeros((2, 4), np.int64)}
+    cam = robust_augment(s, np.random.default_rng(0), cam_drop=1.0)
+    assert cam["image"].max() == 0 and (cam["depth_target"] == -1).all() and len(cam["radar"]) == 10
+    rad = robust_augment(s, np.random.default_rng(0), radar_drop=1.0)
+    assert len(rad["radar"]) == 0 and rad["image"].max() == 100
+    same = robust_augment(s, np.random.default_rng(0))
+    assert same is s
+    hits = sum(robust_augment(s, np.random.default_rng(i), corrupt=1.0) is not s for i in range(20))
+    assert hits == 20
+
+
+def test_depth_loss_is_zero_when_no_target():
+    from rcf.models.camera_lss import depth_loss
+    logits = torch.randn(2, len(depth_bins()), 4, 8, requires_grad=True)
+    loss = depth_loss(logits, torch.full((2, 4, 8), -1, dtype=torch.long))
+    assert loss.item() == 0.0
+    loss.backward()

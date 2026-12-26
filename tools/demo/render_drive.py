@@ -147,7 +147,7 @@ def load_model(path: Path, device):
         model = RadarBaseline(num_classes=n)
     elif name == "fusion":
         from rcf.models.fusion import FusionBEV
-        model = FusionBEV(num_classes=n, pretrained=False)
+        model = FusionBEV(num_classes=n, pretrained=False, gate=bool(ckpt.get("args", {}).get("gate", False)))
     else:
         from rcf.models.camera_lss import CameraLSS
         model = CameraLSS(num_classes=n, pretrained=False)

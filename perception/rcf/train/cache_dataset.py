@@ -53,11 +53,11 @@ class CacheDataset(IterableDataset):
 
     def __init__(self, cache_dirs: Sequence[str], split: str, grid: BevGrid = BevGrid(), shuffle: bool = False,
                  buffer_size: int = 512, seed: int = 0, limit: Optional[int] = None, use_image: bool = False,
-                 flip_prob: float = 0.0, repeat: Optional[dict] = None):
+                 flip_prob: float = 0.0, repeat: Optional[dict] = None, robust: Optional[dict] = None):
         self.shards: List[Path] = [s for d in cache_dirs for s in list_shards(Path(d))]
         self.split, self.grid, self.shuffle = split, grid, shuffle
         self.buffer_size, self.seed, self.limit, self.use_image = buffer_size, seed, limit, use_image
-        self.flip_prob, self.repeat = flip_prob, repeat or {}
+        self.flip_prob, self.repeat, self.robust = flip_prob, repeat or {}, robust or {}
         self.epoch = 0
 
     def set_epoch(self, epoch: int) -> None:
@@ -72,6 +72,7 @@ class CacheDataset(IterableDataset):
             random.Random(self.seed + self.epoch).shuffle(shards)  # same order in all workers, then split
         mine = shards[wid::nw]
         limit = None if self.limit is None else max(1, self.limit // nw)
+        nrng = np.random.default_rng(rng.getrandbits(32))
         buf, count = [], 0
         for shard in mine:
             for rec in iter_shard(shard, split=self.split):
@@ -79,6 +80,9 @@ class CacheDataset(IterableDataset):
                 times = int(r) + (1 if rng.random() < r - int(r) else 0)  # repeat-factor sampling
                 for _ in range(max(1, times)):
                     s = record_to_sample(rec, self.grid, self.use_image, flip=rng.random() < self.flip_prob)
+                    if self.robust:
+                        from rcf.train.augment import robust_augment
+                        s = robust_augment(s, nrng, **self.robust)
                     if not self.shuffle:
                         yield s
                     else:
