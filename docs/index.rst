@@ -26,6 +26,13 @@ RCF-Front Engineering Documentation
 
    04_verification/test_spec
    04_verification/traceability
+   04_verification/reports/week3_ego_motion
+
+.. toctree::
+   :maxdepth: 1
+   :caption: Releases
+
+   release_notes/v0.1
 
 .. toctree::
    :maxdepth: 1

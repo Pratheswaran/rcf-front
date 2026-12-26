@@ -1,0 +1,30 @@
+Release v0.1: data pipeline and ego-motion
+==========================================
+
+:Date: 2026-12-25
+:Scope: Weeks 0 to 3 of the plan (ahead of the original Jan 18 target)
+
+Included
+--------
+* **Docs-as-code:** item definition, ODD, 16 system requirements, test specification, traceability
+  matrix, ADR-0001 to ADR-0010, strict CI build published to GitHub Pages.
+* **Dev environment:** CUDA 13.0 + ROS 2 Humble + PyTorch Docker image; ``make test``, ``make docs``,
+  ``make disk-check``.
+* **Data pipeline:** nuScenes front-sensor loader with radar-camera time alignment; dataset statistics and
+  dataset record; multi-scan radar accumulation with ego + Doppler compensation; ROS 2 MCAP export with a
+  Foxglove layout; stream-and-prune extractor; sharded, versioned training cache with lidar sparse depth;
+  disk budget guard.
+* **Ego-motion:** CAN loader with wheel-radius and delay calibration; bicycle-model speed/yaw EKF with
+  sensor-loss ablations; radar Doppler ego-velocity with lever-arm correction; Doppler compensation;
+  online radar yaw-misalignment estimator; CAN-vs-radar consistency monitor.
+
+Verified (nuScenes-mini)
+------------------------
+:need:`REQ_SYS_004`, :need:`REQ_SYS_005`, :need:`REQ_SYS_007`, :need:`REQ_SYS_008`. See
+:doc:`../04_verification/reports/week3_ego_motion` for results and limitations.
+
+Known limitations
+-----------------
+* Results on nuScenes-mini only; confirmation on the full validation split is pending.
+* Radar speed about 1% above wheels at 12 to 15 m/s; thin nominal margin for the consistency monitor.
+* View-of-Delft adapter pending dataset access.
