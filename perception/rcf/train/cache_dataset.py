@@ -1,6 +1,7 @@
 """PyTorch dataset streaming from the sharded front-sensor cache (sequential tar reads, fast)."""
 from __future__ import annotations
 
+import io
 import random
 from pathlib import Path
 from typing import List, Optional, Sequence
@@ -22,9 +23,20 @@ def record_to_sample(rec, grid: BevGrid, use_image: bool = False):
     sample = {"key": rec.key, "radar": a["radar"].astype(np.float32), "heatmap": heat, "ind": ind,
               "mask": mask, "reg": reg, "gt_boxes": boxes[valid], "gt_labels": labels[valid]}
     if use_image:
-        sample["image"] = rec.image()
-        sample["cam_intrinsic"] = a["cam_intrinsic"]
-        sample["ego_from_cam"] = a["ego_from_cam"]
+        from PIL import Image
+
+        from rcf.models.camera_lss import IMAGE_SIZE, depth_target
+        img = Image.open(io.BytesIO(rec.jpeg)).convert("RGB")
+        sx, sy = IMAGE_SIZE[1] / img.width, IMAGE_SIZE[0] / img.height
+        img = img.resize((IMAGE_SIZE[1], IMAGE_SIZE[0]), Image.BILINEAR)
+        K = a["cam_intrinsic"].astype(np.float32).copy()
+        K[0] *= sx
+        K[1] *= sy
+        uv = a["depth_uv"].astype(np.float32) * np.array([sx, sy], np.float32)
+        sample["image"] = np.ascontiguousarray(np.asarray(img).transpose(2, 0, 1))   # (3, H, W) uint8
+        sample["cam_intrinsic"] = K
+        sample["ego_from_cam"] = a["ego_from_cam"].astype(np.float32)
+        sample["depth_target"] = depth_target(uv, a["depth_m"].astype(np.float32))
     return sample
 
 
@@ -84,4 +96,7 @@ def collate(batch):
            "reg": torch.from_numpy(np.stack([b["reg"] for b in batch])),
            "gt_boxes": [b["gt_boxes"] for b in batch], "gt_labels": [b["gt_labels"] for b in batch],
            "keys": [b["key"] for b in batch]}
+    if "image" in batch[0]:
+        for k in ("image", "cam_intrinsic", "ego_from_cam", "depth_target"):
+            out[k] = torch.from_numpy(np.stack([b[k] for b in batch]))
     return out
