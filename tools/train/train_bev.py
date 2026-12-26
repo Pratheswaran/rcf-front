@@ -1,10 +1,12 @@
-"""Train and evaluate a BEV detector (radar-only or camera-only baseline) on the front-sensor cache.
+"""Train and evaluate a BEV detector (radar-only, camera-only or camera+radar fusion) on the front-sensor cache.
 
 Same data, targets, head, schedule and evaluator for every model, so the comparison is fair.
 Also measures the deployment-relevant numbers: seconds per epoch, samples/s, peak GPU memory.
 
 Examples (inside the dev container):
     python tools/train/train_bev.py --model camera --epochs 10
+    python tools/train/train_bev.py --model fusion --epochs 10 --out checkpoints/fusion_plain
+    python tools/train/train_bev.py --model fusion --epochs 10 --flip 0.5 --balance --out checkpoints/fusion_aug
     python tools/train/train_bev.py --model camera --cache /datasets/cache/nuscenes_front_mini_v1 --smoke --epochs 2
 """
 import argparse
@@ -31,13 +33,16 @@ from rcf.train.cache_dataset import CacheDataset, collate  # noqa: E402
 
 REG_LOSS_WEIGHT = 0.25
 DEPTH_LOSS_WEIGHT = 1.0
-DEFAULTS = {"radar": dict(batch=16, lr=2e-3), "camera": dict(batch=8, lr=5e-4)}
+DEFAULTS = {"radar": dict(batch=16, lr=2e-3), "camera": dict(batch=8, lr=5e-4), "fusion": dict(batch=8, lr=5e-4)}
 
 
 def build_model(name, pretrained):
     if name == "radar":
         from rcf.models.radar_baseline import RadarBaseline
         return RadarBaseline(num_classes=len(CLASS_GROUPS))
+    if name == "fusion":
+        from rcf.models.fusion import FusionBEV
+        return FusionBEV(num_classes=len(CLASS_GROUPS), pretrained=pretrained)
     from rcf.models.camera_lss import CameraLSS
     return CameraLSS(num_classes=len(CLASS_GROUPS), pretrained=pretrained)
 
@@ -46,7 +51,29 @@ def forward(model, name, b):
     if name == "radar":
         hm, reg = model(b["points"], b["point_mask"])
         return hm, reg, None
+    if name == "fusion":
+        return model(b["image"], b["cam_intrinsic"], b["ego_from_cam"], b["points"], b["point_mask"])
     return model(b["image"], b["cam_intrinsic"], b["ego_from_cam"])
+
+
+def compute_repeat_factors(cache_dirs, split, out: Path):
+    """Repeat factors for class-balanced sampling (one pass over the labels, saved for reuse)."""
+    from rcf.data.sample_cache import iter_shard, list_shards
+    from rcf.train.augment import repeat_factors
+    f = out / f"repeat_factors_{split}.json"
+    if f.exists():
+        return json.loads(f.read_text())
+    t0 = time.monotonic()
+    label_sets = {}
+    for d in cache_dirs:
+        for shard in list_shards(Path(d)):
+            for rec in iter_shard(shard, split=split):
+                label_sets[rec.key] = rec.arrays["labels"].tolist()
+    rf = repeat_factors(label_sets, len(CLASS_GROUPS))
+    f.write_text(json.dumps(rf))
+    extra = sum(rf.values()) - len(rf)
+    print(f"repeat factors: {len(rf)} samples, +{extra:.0f} repeats per epoch ({time.monotonic() - t0:.0f} s)")
+    return rf
 
 
 def split_count(cache_dirs, split):
@@ -78,7 +105,7 @@ def run_eval(model, name, loader, device, amp_dtype):
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--model", choices=("radar", "camera"), required=True)
+    ap.add_argument("--model", choices=("radar", "camera", "fusion"), required=True)
     ap.add_argument("--cache", nargs="+", default=["/datasets/cache/nuscenes_front_trainval_v1"])
     ap.add_argument("--epochs", type=int, default=10)
     ap.add_argument("--batch", type=int, default=None)
@@ -88,6 +115,8 @@ def main() -> None:
     ap.add_argument("--limit-train", type=int, default=None)
     ap.add_argument("--limit-val", type=int, default=None)
     ap.add_argument("--no-pretrained", action="store_true")
+    ap.add_argument("--flip", type=float, default=0.0, help="probability of left-right mirror augmentation")
+    ap.add_argument("--balance", action="store_true", help="repeat-factor sampling for rare classes")
     ap.add_argument("--out", default=None)
     ap.add_argument("--smoke", action="store_true", help="use the mini splits (mini_train / mini_val)")
     ap.add_argument("--seed", type=int, default=0)
@@ -101,11 +130,14 @@ def main() -> None:
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     amp_dtype = torch.bfloat16 if device.type == "cuda" else None
     train_split, val_split = ("mini_train", "mini_val") if args.smoke else ("train", "val")
-    use_image = args.model == "camera"
+    use_image = args.model in ("camera", "fusion")
+    repeat = compute_repeat_factors(args.cache, train_split, out) if args.balance else None
     train_ds = CacheDataset(args.cache, train_split, shuffle=True, seed=args.seed, limit=args.limit_train,
-                            use_image=use_image)
+                            use_image=use_image, flip_prob=args.flip, repeat=repeat)
     val_ds = CacheDataset(args.cache, val_split, limit=args.limit_val, use_image=use_image)
     n_train = args.limit_train or split_count(args.cache, train_split)
+    if repeat and not args.limit_train:
+        n_train = int(round(sum(repeat.values())))
     n_val = args.limit_val or split_count(args.cache, val_split)
     kw = dict(batch_size=batch_size, num_workers=args.workers, collate_fn=collate,
               pin_memory=device.type == "cuda", persistent_workers=args.workers > 0)
@@ -176,7 +208,7 @@ def main() -> None:
         (out / "history.json").write_text(json.dumps(history, indent=2))
 
     best_rec = max((h for h in history if "val" in h), key=lambda h: h["val"]["mAP"])
-    report = {"model": f"{args.model}_baseline", "parameters": params,
+    report = {"model": args.model, "flip": args.flip, "balance": args.balance, "parameters": params,
               "gpu": torch.cuda.get_device_name() if device.type == "cuda" else None, "epochs": args.epochs,
               "batch": batch_size, "lr": lr, "best_epoch": best_rec["epoch"], "best_val": best_rec["val"],
               "mean_epoch_seconds": float(np.mean([h["epoch_seconds"] for h in history])),
@@ -202,7 +234,7 @@ def main() -> None:
     fig.savefig(out / "curves.png", dpi=110)
 
     b = report["best_val"]
-    print(f"\n{args.model} baseline: {params / 1e6:.2f} M params, {report['mean_epoch_seconds']:.0f} s/epoch "
+    print(f"\n{args.model} (flip {args.flip}, balance {args.balance}): {params / 1e6:.2f} M params, {report['mean_epoch_seconds']:.0f} s/epoch "
           f"({report['mean_samples_per_second']:.0f} samples/s), peak GPU memory {report['peak_gpu_mem_gb']:.2f} GB")
     print(f"Best epoch {report['best_epoch']}: mAP {b['mAP']:.3f}, VRU recall@0.1FP/frame {b['vru_recall_at_0.1fp']:.3f}")
     print(f"  {'class':<11}{'GT':>7}{'mAP':>7}" + "".join(f"{'AP@' + k:>9}" for k in b["per_class"]["car"]["ap"])

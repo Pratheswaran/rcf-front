@@ -15,17 +15,16 @@ from rcf.data.sample_cache import iter_shard, list_shards
 from rcf.models.bev import BevGrid, build_targets
 
 
-def record_to_sample(rec, grid: BevGrid, use_image: bool = False):
+def record_to_sample(rec, grid: BevGrid, use_image: bool = False, flip: bool = False):
     a = rec.arrays
-    boxes, labels = a["boxes"], a["labels"].astype(np.int64)
+    boxes, labels = a["boxes"].astype(np.float32), a["labels"].astype(np.int64)
+    radar = a["radar"].astype(np.float32)
     valid = (a["box_lidar_pts"] + a["box_radar_pts"]) > 0  # nuScenes practice: ignore unobservable boxes
-    heat, ind, mask, reg = build_targets(boxes, labels, grid, len(CLASS_GROUPS), valid=valid)
-    sample = {"key": rec.key, "radar": a["radar"].astype(np.float32), "heatmap": heat, "ind": ind,
-              "mask": mask, "reg": reg, "gt_boxes": boxes[valid], "gt_labels": labels[valid]}
+    image = K = ego = uv = None
     if use_image:
         from PIL import Image
 
-        from rcf.models.camera_lss import IMAGE_SIZE, depth_target
+        from rcf.models.camera_lss import IMAGE_SIZE
         img = Image.open(io.BytesIO(rec.jpeg)).convert("RGB")
         sx, sy = IMAGE_SIZE[1] / img.width, IMAGE_SIZE[0] / img.height
         img = img.resize((IMAGE_SIZE[1], IMAGE_SIZE[0]), Image.BILINEAR)
@@ -33,10 +32,18 @@ def record_to_sample(rec, grid: BevGrid, use_image: bool = False):
         K[0] *= sx
         K[1] *= sy
         uv = a["depth_uv"].astype(np.float32) * np.array([sx, sy], np.float32)
-        sample["image"] = np.ascontiguousarray(np.asarray(img).transpose(2, 0, 1))   # (3, H, W) uint8
-        sample["cam_intrinsic"] = K
-        sample["ego_from_cam"] = a["ego_from_cam"].astype(np.float32)
-        sample["depth_target"] = depth_target(uv, a["depth_m"].astype(np.float32))
+        image = np.ascontiguousarray(np.asarray(img).transpose(2, 0, 1))   # (3, H, W) uint8
+        ego = a["ego_from_cam"].astype(np.float32)
+    if flip:
+        from rcf.train.augment import flip_inputs
+        radar, boxes, image, K, ego, uv = flip_inputs(radar, boxes, image, K, ego, uv)
+    heat, ind, mask, reg = build_targets(boxes, labels, grid, len(CLASS_GROUPS), valid=valid)
+    sample = {"key": rec.key, "radar": radar, "heatmap": heat, "ind": ind, "mask": mask, "reg": reg,
+              "gt_boxes": boxes[valid], "gt_labels": labels[valid]}
+    if use_image:
+        from rcf.models.camera_lss import depth_target
+        sample.update(image=image, cam_intrinsic=K, ego_from_cam=ego,
+                      depth_target=depth_target(uv, a["depth_m"].astype(np.float32)))
     return sample
 
 
@@ -45,10 +52,12 @@ class CacheDataset(IterableDataset):
     for training, shard order and a shuffle buffer are randomised per epoch."""
 
     def __init__(self, cache_dirs: Sequence[str], split: str, grid: BevGrid = BevGrid(), shuffle: bool = False,
-                 buffer_size: int = 512, seed: int = 0, limit: Optional[int] = None, use_image: bool = False):
+                 buffer_size: int = 512, seed: int = 0, limit: Optional[int] = None, use_image: bool = False,
+                 flip_prob: float = 0.0, repeat: Optional[dict] = None):
         self.shards: List[Path] = [s for d in cache_dirs for s in list_shards(Path(d))]
         self.split, self.grid, self.shuffle = split, grid, shuffle
         self.buffer_size, self.seed, self.limit, self.use_image = buffer_size, seed, limit, use_image
+        self.flip_prob, self.repeat = flip_prob, repeat or {}
         self.epoch = 0
 
     def set_epoch(self, epoch: int) -> None:
@@ -66,13 +75,16 @@ class CacheDataset(IterableDataset):
         buf, count = [], 0
         for shard in mine:
             for rec in iter_shard(shard, split=self.split):
-                s = record_to_sample(rec, self.grid, self.use_image)
-                if not self.shuffle:
-                    yield s
-                else:
-                    buf.append(s)
-                    if len(buf) >= self.buffer_size:
-                        yield buf.pop(rng.randrange(len(buf)))
+                r = self.repeat.get(rec.key, 1.0)
+                times = int(r) + (1 if rng.random() < r - int(r) else 0)  # repeat-factor sampling
+                for _ in range(max(1, times)):
+                    s = record_to_sample(rec, self.grid, self.use_image, flip=rng.random() < self.flip_prob)
+                    if not self.shuffle:
+                        yield s
+                    else:
+                        buf.append(s)
+                        if len(buf) >= self.buffer_size:
+                            yield buf.pop(rng.randrange(len(buf)))
                 count += 1
                 if limit is not None and count >= limit:
                     break
