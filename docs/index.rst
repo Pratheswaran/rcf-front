@@ -10,6 +10,12 @@ RCF-Front Engineering Documentation
 
 .. toctree::
    :maxdepth: 2
+   :caption: Safety
+
+   01_safety/sotif_triggering_conditions
+
+.. toctree::
+   :maxdepth: 2
    :caption: Requirements
 
    02_requirements/system_reqs
