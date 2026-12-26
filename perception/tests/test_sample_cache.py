@@ -58,3 +58,12 @@ def test_projection_and_nearest_depth():
     assert uv.tolist() == [[50, 25], [50, 25]] and d.tolist() == [10.0, 5.0]
     uv1, d1 = sc.sparse_depth_nearest(uv, d)
     assert uv1.tolist() == [[50, 25]] and float(d1[0]) == 5.0 and uv1.dtype == np.uint16
+
+
+def test_iter_caches_chains_parts(tmp_path):
+    for part, rng in (("part01", range(0, 3)), ("part02", range(3, 5))):
+        with sc.ShardWriter(tmp_path / part) as w:
+            for i in rng:
+                w.write(_record(i, "train"))
+    keys = [r.key for r in sc.iter_caches([tmp_path / "part01", tmp_path / "part02"])]
+    assert keys == [f"tok{i:03d}" for i in range(5)]

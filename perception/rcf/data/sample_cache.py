@@ -145,3 +145,9 @@ def iter_cache(cache_dir: Path, split: Optional[str] = None) -> Iterator[CacheRe
                             meta = json.loads(str(z["meta"]))
                         yield CacheRecord(key, pending["jpg"], arrays, meta)
                     pending = {}
+
+
+def iter_caches(cache_dirs, split: Optional[str] = None) -> Iterator[CacheRecord]:
+    """Stream records from several cache folders in turn (e.g. one per downloaded dataset part)."""
+    for d in cache_dirs:
+        yield from iter_cache(Path(d), split)

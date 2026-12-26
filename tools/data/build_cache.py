@@ -72,6 +72,8 @@ def main() -> None:
     ap.add_argument("--samples-per-shard", type=int, default=500)
     ap.add_argument("--image-scale", type=float, default=0.5)
     ap.add_argument("--radar-scans", type=int, default=5)
+    ap.add_argument("--only-available", action="store_true",
+                    help="skip samples whose files are not on disk (build one downloaded part at a time)")
     args = ap.parse_args()
 
     out = Path(args.out)
@@ -83,14 +85,24 @@ def main() -> None:
     start = time.monotonic()
     config = {"dataset": "nuscenes", "version": args.version, "image_scale": args.image_scale,
               "radar_scans": args.radar_scans, "radar_compensation": "ego+velocity"}
+    root = Path(args.dataroot)
+    skipped = 0
     with ShardWriter(out, args.samples_per_shard) as writer:
         for i, sample in enumerate(nusc.sample):
+            if args.only_available and not all(
+                    (root / nusc.get("sample_data", sample["data"][ch])["filename"]).exists()
+                    for ch in ("CAM_FRONT", "RADAR_FRONT", "LIDAR_TOP")):
+                skipped += 1  # this sample's files are in a part that is not downloaded (yet)
+                continue
             scene = nusc.get("scene", sample["scene_token"])["name"]
             writer.write(build_record(nusc, sample["token"], split_of.get(scene, "unknown"),
                                       args.image_scale, args.radar_scans))
-            if (i + 1) % 100 == 0:
-                print(f"  cached {i + 1}/{len(nusc.sample)}")
+            if (i + 1) % 1000 == 0:
+                print(f"  checked {i + 1}/{len(nusc.sample)} samples, cached {len(writer.index)}")
+        config["skipped_unavailable_samples"] = skipped
         writer.close(extra_meta={"config": config})
+    if not writer.index:
+        raise SystemExit("No samples cached: are the front camera, front radar and lidar keyframes extracted?")
     build_s = time.monotonic() - start
 
     # verify by reading everything back

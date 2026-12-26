@@ -41,7 +41,10 @@ def load_radar_sweeps(nusc: NuScenes, sample_token: str, n_sweeps: int) -> List[
     while sd is not None and len(sweeps) < n_sweeps:
         ego_from_radar, _ = _calibration(nusc, sd)
         world_from_ego, _ = _ego_pose(nusc, sd)
-        pc = RadarPointCloud.from_file(str(Path(nusc.dataroot) / sd["filename"]))
+        path = Path(nusc.dataroot) / sd["filename"]
+        if not path.exists():
+            break  # partial download (e.g. keyframes only): use the scans that are available
+        pc = RadarPointCloud.from_file(str(path))
         sweeps.append(RadarSweep(pc.points.T.astype(np.float64), sd["timestamp"], ego_from_radar, world_from_ego))
         sd = nusc.get("sample_data", sd["prev"]) if sd["prev"] else None  # stops at the scene start
     return sweeps
