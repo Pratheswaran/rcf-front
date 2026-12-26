@@ -133,18 +133,33 @@ def iter_cache(cache_dir: Path, split: Optional[str] = None) -> Iterator[CacheRe
         raise RuntimeError(f"cache version {index['meta']['cache_version']} != code version {CACHE_VERSION}; rebuild")
     wanted = {s["key"] for s in index["samples"] if split is None or s["split"] == split}
     for shard in sorted({s["shard"] for s in index["samples"]}):
-        pending: Dict[str, bytes] = {}
-        with tarfile.open(cache_dir / shard, "r|") as tar:
-            for member in tar:
-                key, ext = member.name.rsplit(".", 1)
-                pending[ext] = tar.extractfile(member).read()
-                if "jpg" in pending and "npz" in pending:
-                    if key in wanted:
-                        with np.load(io.BytesIO(pending["npz"])) as z:
+        yield from iter_shard(cache_dir / shard, wanted)
+
+
+def list_shards(cache_dir: Path) -> List[Path]:
+    """Shard files of a cache, in order (checks the cache version)."""
+    cache_dir = Path(cache_dir)
+    index = json.loads((cache_dir / "index.json").read_text())
+    if index["meta"]["cache_version"] != CACHE_VERSION:
+        raise RuntimeError(f"cache version {index['meta']['cache_version']} != code version {CACHE_VERSION}; rebuild")
+    return [cache_dir / s for s in sorted({s["shard"] for s in index["samples"]})]
+
+
+def iter_shard(shard_path: Path, wanted: Optional[set] = None, split: Optional[str] = None) -> Iterator[CacheRecord]:
+    """Stream the records of one shard; filter by key set and/or split."""
+    pending: Dict[str, bytes] = {}
+    with tarfile.open(shard_path, "r|") as tar:
+        for member in tar:
+            key, ext = member.name.rsplit(".", 1)
+            pending[ext] = tar.extractfile(member).read()
+            if "jpg" in pending and "npz" in pending:
+                if wanted is None or key in wanted:
+                    with np.load(io.BytesIO(pending["npz"])) as z:
+                        meta = json.loads(str(z["meta"]))
+                        if split is None or meta.get("split") == split:
                             arrays = {k: z[k] for k in z.files if k != "meta"}
-                            meta = json.loads(str(z["meta"]))
-                        yield CacheRecord(key, pending["jpg"], arrays, meta)
-                    pending = {}
+                            yield CacheRecord(key, pending["jpg"], arrays, meta)
+                pending = {}
 
 
 def iter_caches(cache_dirs, split: Optional[str] = None) -> Iterator[CacheRecord]:
