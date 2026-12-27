@@ -27,7 +27,9 @@ Architecture
 
 ResNet-18 image encoder (ImageNet initialisation), Lift-Splat-Shoot view transform with 50 depth bins
 (1-51 m) and a radar depth prior; pillar-style radar encoder; per-cell reliability gate; concatenation into
-a 128 x 128 BEV grid (0.4 m); ResNet-style BEV backbone; CenterPoint-style head. 15.76 M parameters.
+a 128 x 128 BEV grid (0.4 m); ResNet-style BEV backbone; CenterPoint-style head. 15.76 M trainable
+parameters (the manifest counts 15.90 M floating-point values, including fixed buffers such as the camera
+frustum).
 
 Training
 --------
