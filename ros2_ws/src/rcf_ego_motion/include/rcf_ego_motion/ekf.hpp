@@ -59,8 +59,25 @@ struct EkfUse {
   bool wheel = true, imu = true, bicycle = true;
 };
 
-// Run the filter over time-sorted events. Waits for the first wheel speed (initialises v from it), then
-// predicts to each event time and applies it. One output per processed event.
+// Streaming filter, one event at a time (used by the ROS 2 node and by runEkf, so the golden tests verify
+// exactly the code that runs on the vehicle). Waits for the first wheel speed (initialises v from it),
+// then predicts to each event time and applies it. Returns true and fills `out` for a processed event.
+class EkfStream {
+ public:
+  explicit EkfStream(const EkfNoise& noise = {}, EkfUse use = {}) : noise_(noise), use_(use), ekf_(noise) {}
+  bool process(const MeasEvent& e, EkfOutput* out);
+  bool started() const { return started_; }
+  const SpeedYawEkf& filter() const { return ekf_; }
+
+ private:
+  EkfNoise noise_;
+  EkfUse use_;
+  SpeedYawEkf ekf_;
+  bool started_ = false;
+  double t_prev_ = 0.0;
+};
+
+// Batch helper over time-sorted events (one output per processed event).
 std::vector<EkfOutput> runEkf(const std::vector<MeasEvent>& events, const EkfNoise& noise = {}, EkfUse use = {});
 
 }  // namespace rcf::ego

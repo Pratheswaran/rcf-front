@@ -8,6 +8,8 @@ Topics written for one scene:
   /perception/gt_boxes             visualization_msgs/MarkerArray  labelled boxes at keyframes (2 Hz)
   /vehicle/twist                   geometry_msgs/TwistStamped   CAN 'pose' channel (ego velocity, yaw rate)
   /vehicle/wheel_speeds            sensor_msgs/JointState       CAN 'zoe_veh_info' wheel speeds [rpm]
+  /vehicle/imu                     sensor_msgs/Imu              CAN 'ms_imu' rotation rate, acceleration
+  /vehicle/steering                sensor_msgs/JointState       CAN 'steeranglefeedback' [rad, + = left]
 """
 from __future__ import annotations
 
@@ -23,7 +25,7 @@ CLASS_COLORS = {  # r, g, b
     "pedestrian": (0.90, 0.20, 0.20),
     "cyclist": (0.60, 0.30, 0.90),
 }
-RADAR_CLOUD_FIELDS = ("x", "y", "z", "rcs", "vx_comp", "vy_comp", "dyn_prop")
+RADAR_CLOUD_FIELDS = ("x", "y", "z", "rcs", "vx", "vy", "vx_comp", "vy_comp", "dyn_prop")
 
 
 def stamp(us: int):
@@ -115,6 +117,23 @@ def wheel_speeds(us: int, fl: float, fr: float, rl: float, rr: float):
     return T["sensor_msgs/msg/JointState"](
         header=header(us, "base_link"), name=["fl", "fr", "rl", "rr"],
         position=np.zeros(0), velocity=np.array([fl, fr, rl, rr], dtype=np.float64), effort=np.zeros(0))
+
+
+def imu(us: int, rotation_rate, linear_accel):
+    no_orientation = np.zeros(9)
+    no_orientation[0] = -1.0   # REP 145: orientation not provided
+    return T["sensor_msgs/msg/Imu"](
+        header=header(us, "base_link"),
+        orientation=T["geometry_msgs/msg/Quaternion"](x=0.0, y=0.0, z=0.0, w=1.0),
+        orientation_covariance=no_orientation,
+        angular_velocity=_vec3(rotation_rate), angular_velocity_covariance=np.zeros(9),
+        linear_acceleration=_vec3(linear_accel), linear_acceleration_covariance=np.zeros(9))
+
+
+def steering(us: int, steering_wheel_rad: float):
+    return T["sensor_msgs/msg/JointState"](
+        header=header(us, "base_link"), name=["steering_wheel"],
+        position=np.array([steering_wheel_rad], dtype=np.float64), velocity=np.zeros(0), effort=np.zeros(0))
 
 
 def serialize(msg) -> bytes:

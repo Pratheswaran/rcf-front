@@ -45,30 +45,34 @@ bool SpeedYawEkf::updateBicycle(double kappa) {
   return update(0.0, x_(1) - kappa * x_(0), Eigen::Vector4d(-kappa, 1, 0, 0), n_.bicycle);
 }
 
-std::vector<EkfOutput> runEkf(const std::vector<MeasEvent>& events, const EkfNoise& noise, EkfUse use) {
-  SpeedYawEkf ekf(noise);
-  std::vector<EkfOutput> out;
-  bool started = false;
-  double t_prev = 0.0;
-  for (const auto& e : events) {
-    const bool enabled = (e.kind == MeasKind::kWheel && use.wheel) || (e.kind == MeasKind::kImu && use.imu) ||
-                         (e.kind == MeasKind::kBicycle && use.bicycle);
-    if (!enabled || !std::isfinite(e.value)) continue;
-    if (!started) {
-      if (e.kind != MeasKind::kWheel) continue;  // wait for the first wheel speed (see ekf.py)
-      ekf.setSpeed(e.value, noise.wheel * noise.wheel);
-      t_prev = e.t;
-      started = true;
-    } else {
-      ekf.predict(e.t - t_prev);
-      t_prev = e.t;
-      switch (e.kind) {
-        case MeasKind::kWheel: ekf.updateWheel(e.value); break;
-        case MeasKind::kImu: ekf.updateImu(e.value); break;
-        case MeasKind::kBicycle: ekf.updateBicycle(e.value); break;
-      }
+bool EkfStream::process(const MeasEvent& e, EkfOutput* out) {
+  const bool enabled = (e.kind == MeasKind::kWheel && use_.wheel) || (e.kind == MeasKind::kImu && use_.imu) ||
+                       (e.kind == MeasKind::kBicycle && use_.bicycle);
+  if (!enabled || !std::isfinite(e.value)) return false;
+  if (!started_) {
+    if (e.kind != MeasKind::kWheel) return false;  // wait for the first wheel speed (see ekf.py)
+    ekf_.setSpeed(e.value, noise_.wheel * noise_.wheel);
+    t_prev_ = e.t;
+    started_ = true;
+  } else {
+    ekf_.predict(e.t - t_prev_);
+    t_prev_ = e.t;
+    switch (e.kind) {
+      case MeasKind::kWheel: ekf_.updateWheel(e.value); break;
+      case MeasKind::kImu: ekf_.updateImu(e.value); break;
+      case MeasKind::kBicycle: ekf_.updateBicycle(e.value); break;
     }
-    out.push_back({e.t, ekf.state(), ekf.covariance().diagonal().cwiseSqrt()});
+  }
+  if (out != nullptr) *out = {e.t, ekf_.state(), ekf_.covariance().diagonal().cwiseSqrt()};
+  return true;
+}
+
+std::vector<EkfOutput> runEkf(const std::vector<MeasEvent>& events, const EkfNoise& noise, EkfUse use) {
+  EkfStream stream(noise, use);
+  std::vector<EkfOutput> out;
+  EkfOutput o{};
+  for (const auto& e : events) {
+    if (stream.process(e, &o)) out.push_back(o);
   }
   return out;
 }

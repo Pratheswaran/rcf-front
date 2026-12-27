@@ -68,3 +68,7 @@ ros-test: ros-build
 
 ros-clean:
 > rm -rf ros2_ws/build ros2_ws/install ros2_ws/log
+
+.PHONY: replay-ego
+replay-ego:
+> $(DOCKER_RUN) $(IMAGE) bash -c 'bash tools/replay/run_ego_motion_replay.sh $(BAG) $(RATE)'

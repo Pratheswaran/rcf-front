@@ -89,6 +89,10 @@ def collect(nusc: NuScenes, can: NuScenesCanBus | None, scene: dict, root: Path)
             out.append((t, "/vehicle/wheel_speeds",
                         m.wheel_speeds(t, msg["FL_wheel_speed"], msg["FR_wheel_speed"],
                                        msg["RL_wheel_speed"], msg["RR_wheel_speed"])))
+        for msg in can.get_messages(scene["name"], "ms_imu", print_warnings=False):
+            out.append((msg["utime"], "/vehicle/imu", m.imu(msg["utime"], msg["rotation_rate"], msg["linear_accel"])))
+        for msg in can.get_messages(scene["name"], "steeranglefeedback", print_warnings=False):
+            out.append((msg["utime"], "/vehicle/steering", m.steering(msg["utime"], msg["value"])))
     return out
 
 
