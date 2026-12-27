@@ -36,6 +36,7 @@ from rcf.data.front_zone import CLASS_GROUPS  # noqa: E402
 from rcf.data.sample_cache import iter_shard, list_shards  # noqa: E402
 from rcf.eval.detection import evaluate  # noqa: E402
 from rcf.models.bev import BevGrid  # noqa: E402
+from rcf.monitor import FALLBACK_CAMERA, FALLBACK_RADAR, assess, model_for_mode  # noqa: E402
 from rcf.models.centerpoint_head import decode  # noqa: E402
 from rcf.train.cache_dataset import collate, record_to_sample  # noqa: E402
 
@@ -57,7 +58,8 @@ def variant_list(severities):
 
 
 class CorruptedFrames(IterableDataset):
-    """Yields (frame_id, gt_boxes, gt_labels, {variant: sample}) for every stride-th validation keyframe."""
+    """Yields (frame_id, gt_boxes, gt_labels, {variant: sample}, {variant: health}) for every stride-th
+    validation keyframe."""
 
     def __init__(self, cache, stride, variants, grid):
         self.shards = list_shards(Path(cache))
@@ -81,7 +83,8 @@ class CorruptedFrames(IterableDataset):
                     else:
                         rng = np.random.default_rng(fid * 1000 + vi)
                         samples[(name, sev)] = apply(base, name, sev, rng)
-                yield fid, base["gt_boxes"], base["gt_labels"], samples
+                health = {v: assess(smp) for v, smp in samples.items()}
+                yield fid, base["gt_boxes"], base["gt_labels"], samples, health
 
 
 def load_model(path: Path, kind: str, device):
@@ -101,7 +104,7 @@ def load_model(path: Path, kind: str, device):
 
 
 @torch.no_grad()
-def predict(model, kind, samples, device, batch):
+def predict(model, kind, samples, device, batch, gates=None):
     out = []
     for i in range(0, len(samples), batch):
         b = {k: (v.to(device) if torch.is_tensor(v) else v) for k, v in collate(samples[i:i + batch]).items()}
@@ -113,6 +116,8 @@ def predict(model, kind, samples, device, batch):
             else:
                 hm, reg, _ = model(b["image"], b["cam_intrinsic"], b["ego_from_cam"])
         out += decode(hm, reg, model.grid)
+        if gates is not None and getattr(model, "last_gate", None) is not None:
+            gates += model.last_gate.float().mean(dim=(2, 3)).cpu().tolist()   # [camera, radar] per sample
     return out
 
 
@@ -163,6 +168,9 @@ def main() -> None:
     ap.add_argument("--workers", type=int, default=6)
     ap.add_argument("--out", default="outputs/robustness")
     ap.add_argument("--examples-only", action="store_true")
+    ap.add_argument("--supervised", action="store_true",
+                    help="add the monitored system (health monitor + fallback, ADR-0011); needs radar, camera "
+                         "and fusion models")
     args = ap.parse_args()
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -181,24 +189,52 @@ def main() -> None:
     print(f"{len(variants)} conditions (clean + {len(CORRUPTIONS)} corruptions at severities {args.severities}), "
           f"every {args.stride}th validation keyframe, seeded")
 
+    if args.supervised and not {"radar", "camera", "fusion"} <= set(models):
+        raise SystemExit("--supervised needs radar=, camera= and fusion= models")
     preds = {k: {v: [] for v in variants} for k in models}
+    health = {v: [] for v in variants}
+    gates = {v: [] for v in variants}
     gts, labels = [], []
     order = []
     loader = DataLoader(CorruptedFrames(args.cache, args.stride, variants, grid), batch_size=None,
                         collate_fn=_identity, num_workers=args.workers)
     t0 = time.monotonic()
-    for n, (fid, g, l, samples) in enumerate(loader, 1):
+    for n, (fid, g, l, samples, hl) in enumerate(loader, 1):
         order.append(fid)
         gts.append(g)
         labels.append(l)
+        for v in variants:
+            health[v].append(hl[v])
         for kind, (model, _) in models.items():
             used = [v for v in variants if v[0] == "clean" or CORRUPTIONS[v[0]].sensor in SENSORS[kind]]
-            for v, p in zip(used, predict(model, kind, [samples[v] for v in used], device, args.batch)):
+            gl = [] if kind == "fusion" else None
+            for v, p in zip(used, predict(model, kind, [samples[v] for v in used], device, args.batch, gl)):
                 preds[kind][v].append(p)
+            if gl:
+                for v, gv in zip(used, gl):
+                    gates[v].append(gv)
         if n % 50 == 0:
             el = time.monotonic() - t0
             print(f"  {n} frames, {n / el:.2f} frames/s")
     print(f"{len(order)} frames in {time.monotonic() - t0:.0f} s; evaluating ...")
+
+    modes = {}
+    if args.supervised:   # monitored system: per frame, the model chosen by the health monitor
+        preds["supervised"] = {v: [] for v in variants}
+        for v in variants:
+            sensor = None if v[0] == "clean" else CORRUPTIONS[v[0]].sensor
+            counts = {}
+            for i, h in enumerate(health[v]):
+                kind = model_for_mode(h["mode"])
+                counts[h["mode"]] = counts.get(h["mode"], 0) + 1
+                if kind is None:
+                    preds["supervised"][v].append(preds["fusion"][("clean", 0)][i][:0])
+                    continue
+                src = v if (sensor is None or sensor in SENSORS[kind]) else ("clean", 0)
+                preds["supervised"][v].append(preds[kind][src][i])
+            modes[f"{v[0]}@{v[1]}"] = {k: c / len(health[v]) for k, c in counts.items()}
+        models["supervised"] = (None, {})
+        SENSORS["supervised"] = {"radar", "camera"}
 
     res = {"frames": len(order), "stride": args.stride, "severities": args.severities, "models": {}}
     for kind in models:
@@ -221,6 +257,13 @@ def main() -> None:
                 if clean["vru_recall_at_0.1fp"] > 0 else float("nan")
         res["models"][kind] = cells
 
+    res["monitor_modes"] = modes
+    res["gate_mean"] = {f"{v[0]}@{v[1]}": np.mean(g, axis=0).tolist() for v, g in gates.items() if g}
+    res["health_examples"] = {f"{v[0]}@{v[1]}": {k: float(np.median([h["camera"][k] for h in health[v]
+                                                                      if h["camera"]]))
+                                                 for k in ("std", "featureless_frac", "sharpness", "dark_frac")}
+                              for v in variants if any(h["camera"] for h in health[v])}
+
     # REQ_SYS_012 check
     chk = res["models"].get(args.check, {})
     verdicts = {}
@@ -230,6 +273,17 @@ def main() -> None:
             verdicts[name] = chk[key]["retention"] >= REQ_RETENTION
     res["req_sys_012"] = {"model": args.check, "severity": REQ_SEVERITY, "threshold": REQ_RETENTION,
                           "pass": verdicts, "overall_pass": bool(verdicts) and all(verdicts.values())}
+    if args.supervised:
+        sev = args.severities[0]
+        cam_lost = res["models"]["supervised"][f"cam_frame_loss@{sev}"]["mAP"]
+        rad_lost = res["models"]["supervised"][f"rad_loss@{sev}"]["mAP"]
+        ref_r, ref_c = res["models"]["radar"]["clean"]["mAP"], res["models"]["camera"]["clean"]["mAP"]
+        clean_modes = modes.get("clean@0", {})
+        res["req_sys_017"] = {"camera_lost_mAP": cam_lost, "radar_only_mAP": ref_r,
+                              "radar_lost_mAP": rad_lost, "camera_only_mAP": ref_c,
+                              "false_fallback_rate_clean": sum(f for m, f in clean_modes.items()
+                                                               if m not in ("NOMINAL", "DEGRADED")),
+                              "pass": bool(cam_lost >= ref_r - 1e-9 and rad_lost >= ref_c - 1e-9)}
     (out / "robustness_matrix.json").write_text(json.dumps(res, indent=2))
 
     # table
@@ -249,6 +303,22 @@ def main() -> None:
     print(f"\nREQ_SYS_012 ({args.check}, severity {REQ_SEVERITY}, retention >= {REQ_RETENTION:.0%}): " +
           ", ".join(f"{n} {'PASS' if p else 'FAIL'}" for n, p in verdicts.items()))
     print(f"Overall: {'PASS' if res['req_sys_012']['overall_pass'] else 'FAIL'}")
+    if args.supervised:
+        print(f"\nHealth monitor: share of frames per mode (severity {REQ_SEVERITY}; binary conditions once)")
+        names = ["NOMINAL", "DEGRADED", "FALLBACK_RADAR", "FALLBACK_CAMERA", "UNAVAILABLE"]
+        print(f"  {'condition':<26}" + "".join(f"{m[:12]:>13}" for m in names) + "   cam gate  radar gate")
+        for key in ["clean@0"] + [f"{n}@{args.severities[0] if c.binary else REQ_SEVERITY}"
+                                   for n, c in CORRUPTIONS.items()]:
+            if key not in modes:
+                continue
+            g = res["gate_mean"].get(key, [float("nan")] * 2)
+            print(f"  {key.split('@')[0]:<26}" + "".join(f"{modes[key].get(m, 0):>13.2f}" for m in names)
+                  + f"{g[0]:>11.2f}{g[1]:>12.2f}")
+        r = res["req_sys_017"]
+        print(f"\nREQ_SYS_017 (monitored system): camera lost {r['camera_lost_mAP']:.3f} vs radar-only "
+              f"{r['radar_only_mAP']:.3f}; radar lost {r['radar_lost_mAP']:.3f} vs camera-only "
+              f"{r['camera_only_mAP']:.3f}; false fallbacks on clean frames {r['false_fallback_rate_clean']:.1%} "
+              f"-> {'PASS' if r['pass'] else 'FAIL'}")
 
     # heatmap
     cols = [(k, s) for k in kinds for s in args.severities]
