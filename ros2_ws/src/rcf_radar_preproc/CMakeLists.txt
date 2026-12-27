@@ -1,0 +1,42 @@
+cmake_minimum_required(VERSION 3.16)
+project(rcf_radar_preproc LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+if(NOT CMAKE_BUILD_TYPE)
+  set(CMAKE_BUILD_TYPE Release)
+endif()
+
+find_package(Eigen3 3.3 REQUIRED NO_MODULE)
+
+add_library(rcf_radar_preproc_core src/accumulate.cpp)
+target_include_directories(rcf_radar_preproc_core PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<INSTALL_INTERFACE:include>)
+target_link_libraries(rcf_radar_preproc_core PUBLIC Eigen3::Eigen)
+target_compile_options(rcf_radar_preproc_core PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Werror)
+set_target_properties(rcf_radar_preproc_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+find_package(ament_cmake QUIET)
+if(ament_cmake_FOUND)
+  install(DIRECTORY include/ DESTINATION include)
+  install(TARGETS rcf_radar_preproc_core EXPORT export_rcf_radar_preproc
+          ARCHIVE DESTINATION lib LIBRARY DESTINATION lib RUNTIME DESTINATION bin)
+  if(BUILD_TESTING)
+    find_package(ament_cmake_gtest REQUIRED)
+    ament_add_gtest(test_accumulate test/test_accumulate.cpp)
+    target_link_libraries(test_accumulate rcf_radar_preproc_core)
+    target_compile_definitions(test_accumulate PRIVATE GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/test/golden")
+  endif()
+  ament_export_targets(export_rcf_radar_preproc HAS_LIBRARY_TARGET)
+  ament_export_dependencies(Eigen3)
+  ament_package()
+else()
+  enable_testing()
+  find_package(GTest REQUIRED)
+  add_executable(test_accumulate test/test_accumulate.cpp)
+  target_link_libraries(test_accumulate rcf_radar_preproc_core GTest::gtest_main)
+  target_compile_definitions(test_accumulate PRIVATE GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/test/golden")
+  include(GoogleTest)
+  gtest_discover_tests(test_accumulate)
+endif()
