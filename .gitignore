@@ -23,3 +23,5 @@ docs/_build/
 .vscode/
 .idea/
 .DS_Store
+# Golden files derived from nuScenes (licence: do not commit); synthetic golden files are committed
+ros2_ws/src/*/test/golden/*_nuscenes.txt

@@ -38,11 +38,16 @@ def fit_sensor_velocity(u: np.ndarray, vr: np.ndarray) -> np.ndarray:
 
 def ransac_sensor_velocity(u: np.ndarray, vr: np.ndarray, threshold: float = 0.25, iterations: int = 60,
                            min_inliers: int = 6, min_inlier_ratio: float = 0.3,
-                           rng: Optional[np.random.Generator] = None) -> Tuple[Optional[np.ndarray], np.ndarray]:
+                           rng: Optional[np.random.Generator] = None, pairs=None,
+                           sample_log: Optional[list] = None) -> Tuple[Optional[np.ndarray], np.ndarray]:
     """Robust sensor velocity; returns (v_s or None, inlier mask).
 
     Fails (None) when there are too few stationary-looking returns, e.g. in a traffic jam where most
     returns are moving vehicles: the caller must then fall back to wheel odometry.
+
+    For golden-output tests: `sample_log` (a list) receives every sampled index pair, and `pairs`
+    replays a given sequence of pairs instead of drawing random ones, so another implementation (the C++
+    port) can reproduce the result exactly.
     """
     n = len(vr)
     mask = np.zeros(n, dtype=bool)
@@ -50,8 +55,10 @@ def ransac_sensor_velocity(u: np.ndarray, vr: np.ndarray, threshold: float = 0.2
         return None, mask
     rng = rng or np.random.default_rng(0)
     best = mask
-    for _ in range(iterations):
-        idx = rng.choice(n, 2, replace=False)
+    for it in range(len(pairs) if pairs is not None else iterations):
+        idx = np.asarray(pairs[it]) if pairs is not None else rng.choice(n, 2, replace=False)
+        if sample_log is not None:
+            sample_log.append((int(idx[0]), int(idx[1])))
         A = -u[idx]
         if abs(np.linalg.det(A)) < 0.05:  # nearly the same direction: ill-conditioned pair
             continue

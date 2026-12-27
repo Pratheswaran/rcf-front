@@ -8,6 +8,8 @@ help:
 > @echo "make docs       - build the engineering docs (warnings are errors)"
 > @echo "make docs-open  - build and open the docs in the browser"
 > @echo "make docs-clean - delete the built docs"
+> @echo "make ros-build  - colcon build the ROS 2 C++ workspace (in the dev container)"
+> @echo "make ros-test   - build + run the C++ unit tests (golden-output equivalence)"
 
 docs:
 > $(SPHINX) -E -W --keep-going -b html docs docs/_build/html
@@ -53,3 +55,16 @@ docker-run-rw: disk-check
 .PHONY: disk-check
 disk-check:
 > python3 tools/data/disk_budget_check.py
+
+# ---- ROS 2 C++ workspace (colcon) ----
+.PHONY: ros-build ros-test ros-clean
+ROS_ENV = source /opt/ros/humble/setup.bash && cd ros2_ws
+
+ros-build:
+> $(DOCKER_RUN) $(IMAGE) bash -c '$(ROS_ENV) && colcon build --cmake-args -DCMAKE_BUILD_TYPE=Release'
+
+ros-test: ros-build
+> $(DOCKER_RUN) $(IMAGE) bash -c '$(ROS_ENV) && colcon test --event-handlers console_direct+ && colcon test-result --verbose'
+
+ros-clean:
+> rm -rf ros2_ws/build ros2_ws/install ros2_ws/log
