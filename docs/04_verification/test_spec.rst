@@ -69,3 +69,23 @@ Test Specification
    camera-only and fused models on the same validation keyframes (``rcf/eval/detection.py``).
    Pass if the fused model exceeds both baselines. Result: fusion 0.312, camera 0.194, radar 0.118.
    Evaluated over the whole forward zone; the requirement's narrower driving corridor is an open item.
+
+.. test:: Robustness to partial sensor degradation
+   :id: TEST_SYS_012
+   :status: failed (run D: 8 of 12 partial conditions pass at severity 3)
+   :verifies: REQ_SYS_012
+
+   Run ``tools/eval/robustness_matrix.py`` on every 10th validation keyframe (602 frames) with the
+   triggering-condition catalogue at severities 1, 3 and 5 (fixed seeds). Pass if mAP retention at
+   severity 3 is at least 0.80 for every partial condition. Run D fails on lens blockage (0.78), blur
+   (0.59), low light (0.59) and radar misalignment (0.797).
+
+.. test:: Single-sensor fallback after total sensor loss
+   :id: TEST_SYS_017
+   :status: planned (Week 6 part 2)
+   :verifies: REQ_SYS_017
+
+   Inject total camera loss and total radar loss (TC-CAM-06, TC-RAD-02) in the robustness matrix with
+   the safety monitor and fallback switch active. Pass if the monitor detects the loss within 200 ms,
+   the fallback mAP is no lower than the single-sensor baseline (radar-only 0.112, camera-only 0.176 on
+   the 602-frame subset), and the degraded mode is published.

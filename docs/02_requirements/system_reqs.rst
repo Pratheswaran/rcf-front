@@ -128,8 +128,9 @@ Object detection
    :verification: test
    :rationale: SOTIF triggering conditions such as lens blockage or radar dropout must not collapse performance.
 
-   For each single-sensor corruption at severity level 3, the system shall
-   retain at least 80 % of its nominal mAP.
+   For each partial single-sensor degradation (every triggering condition in the catalogue except total
+   loss of a sensor) at severity level 3, the system shall retain at least 80 % of its nominal mAP.
+   Total loss of a sensor is covered by :need:`REQ_SYS_017` (ADR-0011).
 
 Tracking and output
 -------------------
@@ -171,4 +172,17 @@ Health monitoring and degraded modes
    :rationale: Outside the ODD the system has no validated performance and must say so.
 
    The system shall report the function as unavailable when ego speed exceeds
-   70 km/h or when any required sensor input is missing for more than 200 ms.
+   70 km/h, when the ego-motion input is missing for more than 200 ms, or when both the camera and the
+   radar input are missing for more than 200 ms. Loss of only one of them is handled by
+   :need:`REQ_SYS_017`.
+
+.. req:: Single-sensor fallback on total sensor loss
+   :id: REQ_SYS_017
+   :status: draft
+   :verification: test
+   :rationale: Fusion must never make the system worse than the sensor that still works (ADR-0011).
+
+   When the camera or the radar input is lost (no frame, black or frozen frame, or no detections) for
+   more than 200 ms, the system shall switch to a perception path using only the remaining sensor,
+   whose mAP shall be no lower than that of the corresponding single-sensor baseline, and shall enter a
+   degraded mode according to :need:`REQ_SYS_015`.
