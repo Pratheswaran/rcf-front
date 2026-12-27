@@ -1,0 +1,12 @@
+{
+  "source": "tools/eval/calibrate_monitor.py",
+  "frames": 1204,
+  "quantile": 0.995,
+  "cam_lost_std": 4.0,
+  "cam_featureless_frac": 0.6605803571428562,
+  "cam_tile_std": 4.0,
+  "cam_dark_frac": 0.8224299107142855,
+  "cam_saturated_frac": 0.09726584821428534,
+  "cam_sharpness": 142.87882583618165,
+  "radar_lost_points": 0
+}

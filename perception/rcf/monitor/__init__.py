@@ -23,7 +23,9 @@ Persistence: the per-frame decisions feed ``ModeStateMachine``, which enters a f
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+import json
+from dataclasses import dataclass, field, fields
+from pathlib import Path
 
 import numpy as np
 
@@ -41,6 +43,20 @@ class Thresholds:
     cam_saturated_frac: float = 0.10    # share of pixels above grey 250
     cam_sharpness: float = 150.0        # Laplacian variance (block-averaged) below this: blurred
     radar_lost_points: int = 0          # this many detections or fewer: radar lost
+
+
+THRESHOLDS_FILE = Path(__file__).with_name("thresholds.json")   # written by tools/eval/calibrate_monitor.py
+
+
+def load_thresholds(path: Path = THRESHOLDS_FILE) -> Thresholds:
+    """Calibrated thresholds if the calibration file exists, else the provisional defaults."""
+    if not Path(path).exists():
+        return Thresholds()
+    d = json.loads(Path(path).read_text())
+    return Thresholds(**{f.name: d[f.name] for f in fields(Thresholds) if f.name in d})
+
+
+DEFAULT_THRESHOLDS = load_thresholds()
 
 
 def camera_health(image: np.ndarray, thr: Thresholds = Thresholds(), tiles=(8, 14)) -> dict:
@@ -63,8 +79,9 @@ def radar_health(radar: np.ndarray) -> dict:
     return {"points": int(len(radar))}
 
 
-def assess(sample: dict, thr: Thresholds = Thresholds()) -> dict:
+def assess(sample: dict, thr: Thresholds = None) -> dict:
     """Per-frame health of both sensors and the mode this frame alone would ask for."""
+    thr = thr or DEFAULT_THRESHOLDS
     cam = camera_health(sample["image"], thr) if "image" in sample else None
     rad = radar_health(sample["radar"])
     cam_lost = cam is None or cam["std"] < thr.cam_lost_std

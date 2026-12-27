@@ -45,3 +45,13 @@ def test_state_machine_debounce_and_hysteresis():
     # a single lost frame (e.g. one dropped message) does not trigger a fallback
     sm = ModeStateMachine(enter_frames=2)
     assert [sm.step(f) for f in [ok, lost, ok]] == [NOMINAL, NOMINAL, NOMINAL]
+
+
+def test_thresholds_load_from_file(tmp_path):
+    import json
+    from rcf.monitor import load_thresholds
+    assert load_thresholds(tmp_path / "missing.json") == Thresholds()
+    f = tmp_path / "t.json"
+    f.write_text(json.dumps({"source": "x", "cam_sharpness": 42.0}))
+    t = load_thresholds(f)
+    assert t.cam_sharpness == 42.0 and t.cam_dark_frac == Thresholds().cam_dark_frac
