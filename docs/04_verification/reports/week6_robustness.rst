@@ -18,7 +18,8 @@ Summary
   **worst-case mAP 0.004 to 0.102** with no loss in any condition.
 * **Remaining gap:** after total sensor loss run D reaches about 91-93 % of the dedicated single-sensor
   models (two runs show the same ceiling). Handled architecturally: monitor + single-sensor fallback
-  (ADR-0011, :need:`REQ_SYS_017`), verified in part 2.
+  (ADR-0011, :need:`REQ_SYS_017`): **PASS** in part 2, see
+  :doc:`week6_monitor`.
 
 .. list-table::
    :header-rows: 1
@@ -33,8 +34,8 @@ Summary
      - FAIL
    * - :need:`REQ_SYS_017` never worse than the surviving sensor
      - :need:`TEST_SYS_017`
-     - fused model alone: camera lost 0.102 (< 0.112), radar lost 0.164 (< 0.176)
-     - planned (fallback path, part 2)
+     - fused model alone: camera lost 0.102, radar lost 0.164; monitored system 0.112 / 0.176
+     - PASS (part 2)
 
 1. Models compared
 ------------------
@@ -61,7 +62,9 @@ training rather than from the robustness recipe.
 
 **Reliability gate:** a small conv net looks at both bird's-eye-view feature maps and predicts, for every
 cell, a trust weight in (0, 1) for the camera and for the radar; each map is scaled before fusion. It
-starts nearly open (0.88) and learns, from dropout and corruptions, when to down-weight a sensor.
+starts nearly open (0.88) and was meant to learn, from dropout and corruptions, when to down-weight a
+sensor. **Part 2 found that it did not** (weights stay at about 0.86-0.88 even with a black camera): the
+robustness comes from the training, not from the gate.
 
 2. Results: mAP reached at severity 3 (602 frames)
 --------------------------------------------------

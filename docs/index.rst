@@ -35,6 +35,7 @@ RCF-Front Engineering Documentation
    04_verification/reports/week3_ego_motion
    04_verification/reports/week5_perception
    04_verification/reports/week6_robustness
+   04_verification/reports/week6_monitor
    04_verification/reports/feasibility_road_condition
 
 .. toctree::
