@@ -39,9 +39,16 @@ RCF-Front Engineering Documentation
    04_verification/reports/feasibility_road_condition
 
 .. toctree::
+   :maxdepth: 2
+   :caption: Model
+
+   06_model/model_card
+
+.. toctree::
    :maxdepth: 1
    :caption: Releases
 
+   release_notes/v0.2
    release_notes/v0.1
 
 .. toctree::

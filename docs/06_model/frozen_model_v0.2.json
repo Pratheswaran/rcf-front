@@ -1,0 +1,111 @@
+{
+  "name": "rcf_fusion",
+  "version": "v0.2",
+  "frozen_utc": "2026-12-27T02:40:24+00:00",
+  "file": "checkpoints/frozen/rcf_fusion_v0.2.pt",
+  "sha256": "c99e05ba4228329d7506979e9b52c114283e4eefc90d19c212d27016d40d8aac",
+  "bytes": 63156781,
+  "parameters": 15904016,
+  "source_checkpoint": "checkpoints/fusion_robust_ft/best.pt",
+  "epoch": 5,
+  "validation": 0.3745295463496955,
+  "training_args": {
+    "model": "fusion",
+    "cache": [
+      "/datasets/cache/nuscenes_front_trainval_v1"
+    ],
+    "epochs": 5,
+    "batch": null,
+    "lr": 0.0002,
+    "workers": 4,
+    "eval_every": 2,
+    "limit_train": null,
+    "limit_val": null,
+    "no_pretrained": false,
+    "flip": 0.5,
+    "balance": true,
+    "gate": true,
+    "cam_drop": 0.1,
+    "radar_drop": 0.1,
+    "corrupt": 0.3,
+    "init": "checkpoints/fusion_aug/best.pt",
+    "out": "checkpoints/fusion_robust_ft",
+    "smoke": false,
+    "seed": 0
+  },
+  "training_report": {
+    "model": "fusion",
+    "flip": 0.5,
+    "balance": true,
+    "parameters": 15755522,
+    "gpu": "NVIDIA GeForce RTX 4060 Laptop GPU",
+    "epochs": 5,
+    "batch": 8,
+    "lr": 0.0002,
+    "best_epoch": 5,
+    "best_val": {
+      "frames": 6019,
+      "per_class": {
+        "car": {
+          "gt": 12507,
+          "ap": {
+            "0.5": 0.497098992098961,
+            "1.0": 0.6878207669684586,
+            "2.0": 0.745018757168411,
+            "4.0": 0.7859245965039403
+          },
+          "ate_m": 0.4164138734340668,
+          "ave_mps": 0.7802414477971535,
+          "map": 0.6789657781849427
+        },
+        "truck_bus": {
+          "gt": 2959,
+          "ap": {
+            "0.5": 0.050297164558568926,
+            "1.0": 0.2250982302879002,
+            "2.0": 0.42632783180809725,
+            "4.0": 0.5031869761000791
+          },
+          "ate_m": 0.7429161667823792,
+          "ave_mps": 0.9193928163388635,
+          "map": 0.30122755068866136
+        },
+        "pedestrian": {
+          "gt": 6131,
+          "ap": {
+            "0.5": 0.17408014556311,
+            "1.0": 0.2650842968115314,
+            "2.0": 0.3494800847449456,
+            "4.0": 0.43872042167966424
+          },
+          "ate_m": 0.645743727684021,
+          "ave_mps": 0.7524932648227516,
+          "map": 0.3068412371998128
+        },
+        "cyclist": {
+          "gt": 1159,
+          "ap": {
+            "0.5": 0.10144528860836147,
+            "1.0": 0.20152200794486735,
+            "2.0": 0.24497460736225907,
+            "4.0": 0.29639257338597275
+          },
+          "ate_m": 0.5323342084884644,
+          "ave_mps": 0.6632000160054498,
+          "map": 0.21108361932536518
+        }
+      },
+      "mAP": 0.3745295463496955,
+      "vru_recall_at_0.1fp": 0.3063100137174211,
+      "eval_seconds": 46.90591562199552
+    },
+    "mean_epoch_seconds": 631.887286140801,
+    "mean_samples_per_second": 47.23786432443211,
+    "peak_gpu_mem_gb": 2.469346304
+  },
+  "code_commit": "c9f5366022bcabce6218f10bed38de29b568173a",
+  "configuration": {
+    "perception/rcf/uncertainty/conformal_runD.json": "e9cab581f7416886a1b1f3f7f647ae5ccb82439afc4ce3334ff597273a51244f",
+    "perception/rcf/monitor/thresholds.json": "45f116b796440adba20dd48924c1ba6670f29c22dbb62ab7a0ac8d8c039ce65d"
+  }
+}

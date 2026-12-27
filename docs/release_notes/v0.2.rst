@@ -1,0 +1,42 @@
+Release v0.2: perception model, robustness and calibrated uncertainty
+=====================================================================
+
+:Date: 2026-12-26
+:Scope: Weeks 4 to 7 of the plan (original target Feb 15, 2027)
+:Frozen model: ``rcf_fusion_v0.2`` (run D), see :doc:`../06_model/model_card`
+
+Included
+--------
+* **Full-dataset pipeline:** nuScenes trainval ingested as keyframes + radar only (45 GB instead of
+  293 GB), 34,149-sample cache (3.1 GB).
+* **Models:** radar-only, camera-only (Lift-Splat-Shoot) and fusion with radar depth prior; ablation of
+  augmentation and class balancing; demo renderer.
+* **Robustness:** SOTIF triggering-condition catalogue with 14 software corruption models, robustness
+  matrix, degradation-aware training (modality dropout, corruptions), fine-tuned run D.
+* **Monitored system:** camera/radar health monitor with calibrated thresholds, single-sensor fallback
+  and debounce state machine (ADR-0011, :need:`REQ_SYS_017`).
+* **Calibrated uncertainty:** split-conformal 90 % position and velocity radii per class and range,
+  isotonic score calibration, deployable JSON table.
+* **Feasibility studies:** road-condition estimation from tyre slip and from the camera (negative and
+  inconclusive, documented).
+* **Release tooling:** ``tools/release/freeze_model.py`` (read-only copy + manifest with SHA-256,
+  training arguments, code commit and configuration hashes).
+
+Verification status
+-------------------
+Passed: :need:`REQ_SYS_004`, :need:`REQ_SYS_005`, :need:`REQ_SYS_007`, :need:`REQ_SYS_008` (v0.1);
+:need:`REQ_SYS_009`, :need:`REQ_SYS_010` (forward zone), :need:`REQ_SYS_017` (mAP criteria).
+Failed: :need:`REQ_SYS_012` (8 of 12 partial conditions). Reports:
+:doc:`../04_verification/reports/week5_perception`,
+:doc:`../04_verification/reports/week6_robustness`, :doc:`../04_verification/reports/week6_monitor`.
+
+Known limitations
+-----------------
+See the model card. Main open items: VRU localisation, lens water/blockage detection (temporal checks),
+night false alarms of the monitor, coverage of rare uncertainty cells, latency on the deployment path
+(TensorRT, Week 9), View-of-Delft (dataset access pending).
+
+Next
+----
+Phase C: C++ ego-motion and radar pre-processing nodes, ONNX/TensorRT export of the frozen model,
+tracker, ROS 2 safety monitor.
