@@ -72,3 +72,7 @@ ros-clean:
 .PHONY: replay-ego
 replay-ego:
 > $(DOCKER_RUN) $(IMAGE) bash -c 'bash tools/replay/run_ego_motion_replay.sh $(BAG) $(RATE)'
+
+.PHONY: replay-radar
+replay-radar:
+> $(DOCKER_RUN) $(IMAGE) bash -c 'bash tools/replay/run_radar_preproc_replay.sh $(BAG) $(RATE)'

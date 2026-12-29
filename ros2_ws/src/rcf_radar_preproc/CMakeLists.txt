@@ -9,7 +9,7 @@ endif()
 
 find_package(Eigen3 3.3 REQUIRED NO_MODULE)
 
-add_library(rcf_radar_preproc_core src/accumulate.cpp)
+add_library(rcf_radar_preproc_core src/accumulate.cpp src/odometry.cpp src/scan_accumulator.cpp)
 target_include_directories(rcf_radar_preproc_core PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>)
@@ -19,6 +19,15 @@ set_target_properties(rcf_radar_preproc_core PROPERTIES POSITION_INDEPENDENT_COD
 
 find_package(ament_cmake QUIET)
 if(ament_cmake_FOUND)
+  find_package(rclcpp REQUIRED)
+  find_package(sensor_msgs REQUIRED)
+  find_package(geometry_msgs REQUIRED)
+  find_package(tf2_msgs REQUIRED)
+  add_executable(radar_preproc_node src/radar_preproc_node.cpp)
+  target_link_libraries(radar_preproc_node rcf_radar_preproc_core)
+  ament_target_dependencies(radar_preproc_node rclcpp sensor_msgs geometry_msgs tf2_msgs)
+  install(TARGETS radar_preproc_node DESTINATION lib/${PROJECT_NAME})
+
   install(DIRECTORY include/ DESTINATION include)
   install(TARGETS rcf_radar_preproc_core EXPORT export_rcf_radar_preproc
           ARCHIVE DESTINATION lib LIBRARY DESTINATION lib RUNTIME DESTINATION bin)
@@ -27,6 +36,8 @@ if(ament_cmake_FOUND)
     ament_add_gtest(test_accumulate test/test_accumulate.cpp)
     target_link_libraries(test_accumulate rcf_radar_preproc_core)
     target_compile_definitions(test_accumulate PRIVATE GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/test/golden")
+    ament_add_gtest(test_scan_accumulator test/test_scan_accumulator.cpp)
+    target_link_libraries(test_scan_accumulator rcf_radar_preproc_core)
   endif()
   ament_export_targets(export_rcf_radar_preproc HAS_LIBRARY_TARGET)
   ament_export_dependencies(Eigen3)
@@ -37,6 +48,9 @@ else()
   add_executable(test_accumulate test/test_accumulate.cpp)
   target_link_libraries(test_accumulate rcf_radar_preproc_core GTest::gtest_main)
   target_compile_definitions(test_accumulate PRIVATE GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/test/golden")
+  add_executable(test_scan_accumulator test/test_scan_accumulator.cpp)
+  target_link_libraries(test_scan_accumulator rcf_radar_preproc_core GTest::gtest_main)
   include(GoogleTest)
   gtest_discover_tests(test_accumulate)
+  gtest_discover_tests(test_scan_accumulator)
 endif()
