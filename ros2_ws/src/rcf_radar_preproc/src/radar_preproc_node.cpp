@@ -5,8 +5,16 @@
 //             /ego/twist               geometry_msgs/TwistWithCovarianceStamped (from ego_motion_node)
 //             /tf, /tf_static          tf2_msgs/TFMessage: base_link -> radar_front gives the sensor mounting
 //                                      (parameters mount_* are only the fallback until it is received)
-// Publishes   /radar/front/accumulated sensor_msgs/PointCloud2  (base_link at the newest scan's time;
-//                                                                fields x, y, z, rcs, vx, vy, age)
+//             /camera/front/camera_info sensor_msgs/CameraInfo (reference = camera: one output per image)
+// Publishes   reference = camera (default; the fusion model's input contract):
+//               /radar/front/features  sensor_msgs/PointCloud2  (base_link at the CAMERA time, stamped with it;
+//                                       fields x, y, z, rcs, vx, vy, age, dyn_prop = training cache recipe,
+//                                       rcf_radar_preproc/radar_features.hpp; causal scan selection)
+//             reference = scan (legacy, Week 8):
+//               /radar/front/accumulated sensor_msgs/PointCloud2 (base_link at the newest scan's time;
+//                                       fields x, y, z, rcs, vx, vy, age)
+// Measured cost of the legacy reference for the model (tools/eval/radar_skew.py): -1.96 mAP pt, and its
+// missing dyn_prop -0.49 pt / VRU recall -1.4 pt.
 //
 // Older scans are moved with poses dead-reckoned from the ego twist (EgoOdometry), never with map poses:
 // that is what a vehicle has. A scan waits up to `wait_for_odom_s` for twist samples covering its time
@@ -17,6 +25,7 @@
 #include <deque>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include <Eigen/Geometry>
 #include <geometry_msgs/msg/twist_with_covariance_stamped.hpp>
@@ -25,7 +34,10 @@
 #include <sensor_msgs/msg/point_cloud2.hpp>
 #include <sensor_msgs/point_cloud2_iterator.hpp>
 
+#include <sensor_msgs/msg/camera_info.hpp>
+
 #include "rcf_radar_preproc/odometry.hpp"
+#include "rcf_radar_preproc/radar_features.hpp"
 #include "rcf_radar_preproc/scan_accumulator.hpp"
 
 using geometry_msgs::msg::TwistWithCovarianceStamped;
@@ -60,8 +72,20 @@ class RadarPreprocNode : public rclcpp::Node {
     wait_s_ = declare_parameter("wait_for_odom_s", 0.1);
     radar_frame_ = declare_parameter("radar_frame", std::string("radar_front"));
     use_tf_mount_ = declare_parameter("use_tf_mount", true);
+    camera_ref_ = declare_parameter("reference", std::string("camera")) == "camera";
+    max_scans_ = max_scans;
+    max_age_s_ = max_age_s;
     acc_ = rcf::radar::ScanAccumulator(mount(), max_scans, max_age_s);
 
+    if (camera_ref_) {
+      feat_pub_ = create_publisher<PointCloud2>("/radar/front/features", rclcpp::QoS(10));
+      cam_sub_ = create_subscription<sensor_msgs::msg::CameraInfo>(
+          "/camera/front/camera_info", rclcpp::SensorDataQoS().keep_last(20),
+          [this](sensor_msgs::msg::CameraInfo::ConstSharedPtr m) {
+            pending_cam_.push_back({toUs(m->header.stamp), std::chrono::steady_clock::now()});
+            processPending();
+          });
+    }
     pub_ = create_publisher<PointCloud2>("/radar/front/accumulated", rclcpp::QoS(10));
     twist_sub_ = create_subscription<TwistWithCovarianceStamped>(
         "/ego/twist", rclcpp::QoS(200), [this](TwistWithCovarianceStamped::ConstSharedPtr m) {
@@ -79,7 +103,8 @@ class RadarPreprocNode : public rclcpp::Node {
     }
     poll_timer_ = create_wall_timer(std::chrono::milliseconds(20), [this] { processPending(); });
     stats_timer_ = create_wall_timer(std::chrono::seconds(5), [this] { logStats(); });
-    RCLCPP_INFO(get_logger(), "radar_preproc: up to %d scans within %.2f s, mount (%.2f, %.2f, %.2f) m yaw %.3f rad",
+    RCLCPP_INFO(get_logger(), "radar_preproc: reference %s, up to %d scans within %.2f s, mount (%.2f, %.2f, %.2f) m yaw %.3f rad",
+                camera_ref_ ? "camera (/radar/front/features)" : "newest scan (/radar/front/accumulated)",
                 max_scans, max_age_s, mount_xyz_[0], mount_xyz_[1], mount_xyz_[2], mount_yaw_);
   }
 
@@ -118,6 +143,7 @@ class RadarPreprocNode : public rclcpp::Node {
       m.topRightCorner<3, 1>() = Eigen::Vector3d(p.x, p.y, p.z);
       if (mount_from_tf_ && (m - acc_.mount()).cwiseAbs().maxCoeff() < 1e-9) return;   // unchanged
       acc_.setMount(m);
+      buffer_.clear();   // scans measured with another calibration must not be mixed
       const double yaw = std::atan2(m(1, 0), m(0, 0));
       RCLCPP_INFO(get_logger(), "%s mounting from /tf: (%.3f, %.3f, %.3f) m, yaw %.4f rad (%.2f deg)",
                   mount_from_tf_ ? "updated" : "using", p.x, p.y, p.z, yaw, yaw * 180.0 / M_PI);
@@ -133,6 +159,7 @@ class RadarPreprocNode : public rclcpp::Node {
     s.vx_comp.resize(n);
     s.vy_comp.resize(n);
     s.rcs.resize(n);
+    Eigen::VectorXd dyn = Eigen::VectorXd::Zero(n);
     try {
       sensor_msgs::PointCloud2ConstIterator<float> x(msg, "x"), y(msg, "y"), z(msg, "z"), rcs(msg, "rcs"),
           vx(msg, "vx_comp"), vy(msg, "vy_comp");
@@ -146,12 +173,37 @@ class RadarPreprocNode : public rclcpp::Node {
       RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 5000, "radar cloud without expected fields: %s", e.what());
       return;
     }
+    bool has_dyn = false;
+    for (const auto& f : msg.fields) has_dyn = has_dyn || f.name == "dyn_prop";
+    if (has_dyn && n > 0) {
+      sensor_msgs::PointCloud2ConstIterator<float> d(msg, "dyn_prop");
+      for (Eigen::Index i = 0; i < n; ++i, ++d) dyn(i) = *d;
+    } else if (camera_ref_ && n > 0) {
+      ++no_dynprop_;   // the model needs it (missing: VRU recall -1.4 pt); zeros are used, counted in the stats
+    }
     ++scans_in_;
+    if (camera_ref_) {
+      rcf::radar::FeatureScan f;
+      f.timestamp_us = s.timestamp_us;
+      f.xyz = s.xyz;
+      f.rcs = s.rcs;
+      f.vx_comp = s.vx_comp;
+      f.vy_comp = s.vy_comp;
+      f.dyn_prop = dyn;
+      buffer_.push_front(std::move(f));   // newest first (arrival order = time order on one sensor)
+      while (buffer_.size() > static_cast<std::size_t>(max_scans_) + 4) buffer_.pop_back();
+      processPending();
+      return;
+    }
     pending_.push_back({std::move(s), std::chrono::steady_clock::now()});
     processPending();
   }
 
   void processPending() {
+    if (camera_ref_) {
+      processCameras();
+      return;
+    }
     while (!pending_.empty()) {
       auto& front = pending_.front();
       const double t = static_cast<double>(front.scan.timestamp_us) * 1e-6;
@@ -174,6 +226,65 @@ class RadarPreprocNode : public rclcpp::Node {
       sum_us_ += us;
       max_us_ = std::max(max_us_, us);
     }
+  }
+
+  // One feature cloud per camera image, once odometry covers the image time (or after wait_for_odom_s).
+  void processCameras() {
+    while (!pending_cam_.empty()) {
+      const auto& cam = pending_cam_.front();
+      const double t = static_cast<double>(cam.t_us) * 1e-6;
+      const bool covered = !odom_.empty() && odom_.latestTime() >= t;
+      const bool timed_out = std::chrono::steady_clock::now() - cam.arrival > std::chrono::duration<double>(wait_s_);
+      if (!covered && !timed_out) break;
+      if (!covered) ++extrapolated_;
+      const auto t0 = std::chrono::steady_clock::now();
+      const auto pose_ref = odom_.poseAt(t);
+      const std::int64_t t_cam = cam.t_us;
+      pending_cam_.pop_front();
+      if (!pose_ref) {
+        ++no_pose_;
+        continue;
+      }
+      std::vector<std::int64_t> ts;
+      for (const auto& b : buffer_) ts.push_back(b.timestamp_us);
+      std::vector<rcf::radar::FeatureScan> chosen;
+      for (std::size_t i : rcf::radar::selectCausal(ts, t_cam, max_scans_)) {
+        const auto& b = buffer_[i];
+        if (static_cast<double>(t_cam - b.timestamp_us) * 1e-6 > max_age_s_) break;
+        const auto p = odom_.poseAt(static_cast<double>(b.timestamp_us) * 1e-6);
+        if (!p) break;   // before the first twist: this and older scans cannot be placed
+        rcf::radar::FeatureScan f = b;
+        f.ego_from_radar = acc_.mount();
+        f.world_from_ego = rcf::radar::EgoOdometry::toMatrix(*p);
+        chosen.push_back(std::move(f));
+      }
+      const rcf::radar::RadarFeatures feat =
+          rcf::radar::buildFeatures(chosen, rcf::radar::EgoOdometry::toMatrix(*pose_ref), t_cam);
+      publishFeatures(feat, t_cam);
+      const double us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count();
+      ++scans_out_;
+      points_out_ += static_cast<std::size_t>(feat.rows());
+      sum_us_ += us;
+      max_us_ = std::max(max_us_, us);
+    }
+  }
+
+  void publishFeatures(const rcf::radar::RadarFeatures& f, std::int64_t t_us) {
+    PointCloud2 pc;
+    pc.header.stamp = fromUs(t_us);
+    pc.header.frame_id = "base_link";
+    pc.height = 1;
+    sensor_msgs::PointCloud2Modifier mod(pc);
+    mod.setPointCloud2Fields(8, "x", 1, PointField::FLOAT32, "y", 1, PointField::FLOAT32, "z", 1,
+                             PointField::FLOAT32, "rcs", 1, PointField::FLOAT32, "vx", 1, PointField::FLOAT32,
+                             "vy", 1, PointField::FLOAT32, "age", 1, PointField::FLOAT32, "dyn_prop", 1,
+                             PointField::FLOAT32);
+    mod.resize(static_cast<std::size_t>(f.rows()));
+    sensor_msgs::PointCloud2Iterator<float> it(pc, "x");   // 8 consecutive float32 fields per point
+    for (Eigen::Index i = 0; i < f.rows(); ++i, ++it) {
+      for (int j = 0; j < 8; ++j) (&it[0])[j] = static_cast<float>(f(i, j));
+    }
+    feat_pub_->publish(pc);
   }
 
   void publish(const rcf::radar::AccumulatedOutput& o) {
@@ -204,11 +315,16 @@ class RadarPreprocNode : public rclcpp::Node {
     if (scans_in_ == 0 || scans_in_ == logged_) return;
     logged_ = scans_in_;
     RCLCPP_INFO(get_logger(),
-                "scans in %zu, out %zu (%.0f points/cloud), extrapolated %zu, no pose %zu, mount from %s; "
+                "scans in %zu, clouds out %zu (%.0f points/cloud), extrapolated %zu, no pose %zu, scans without dyn_prop %zu, mount from %s; "
                 "processing mean %.1f us, max %.1f us",
                 scans_in_, scans_out_, scans_out_ ? static_cast<double>(points_out_) / static_cast<double>(scans_out_) : 0.0,
-                extrapolated_, no_pose_, mount_from_tf_ ? "/tf" : "parameters", scans_out_ ? sum_us_ / static_cast<double>(scans_out_) : 0.0, max_us_);
+                extrapolated_, no_pose_, no_dynprop_, mount_from_tf_ ? "/tf" : "parameters", scans_out_ ? sum_us_ / static_cast<double>(scans_out_) : 0.0, max_us_);
   }
+
+  struct PendingCam {
+    std::int64_t t_us;
+    std::chrono::steady_clock::time_point arrival;
+  };
 
   struct Pending {
     rcf::radar::ScanInput scan;
@@ -224,6 +340,14 @@ class RadarPreprocNode : public rclcpp::Node {
   rcf::radar::EgoOdometry odom_;
   rcf::radar::ScanAccumulator acc_;
   std::deque<Pending> pending_;
+  bool camera_ref_ = true;
+  int max_scans_ = 5;
+  double max_age_s_ = 0.5;
+  std::deque<rcf::radar::FeatureScan> buffer_;   // radar scans, newest first (camera reference)
+  std::deque<PendingCam> pending_cam_;
+  rclcpp::Publisher<PointCloud2>::SharedPtr feat_pub_;
+  rclcpp::Subscription<sensor_msgs::msg::CameraInfo>::SharedPtr cam_sub_;
+  std::size_t no_dynprop_ = 0;
   rclcpp::Publisher<PointCloud2>::SharedPtr pub_;
   rclcpp::Subscription<TwistWithCovarianceStamped>::SharedPtr twist_sub_;
   rclcpp::Subscription<PointCloud2>::SharedPtr radar_sub_;

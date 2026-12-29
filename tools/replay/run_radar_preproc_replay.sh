@@ -11,7 +11,7 @@ source ros2_ws/install/setup.bash
 
 ros2_ws/install/rcf_ego_motion/lib/rcf_ego_motion/ego_motion_node &
 EGO=$!
-ros2_ws/install/rcf_radar_preproc/lib/rcf_radar_preproc/radar_preproc_node &
+ros2_ws/install/rcf_radar_preproc/lib/rcf_radar_preproc/radar_preproc_node --ros-args -p reference:=scan &
 RADAR=$!
 python tools/replay/check_radar_preproc.py --bag "$BAG" &
 CHECK=$!

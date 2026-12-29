@@ -76,3 +76,7 @@ replay-ego:
 .PHONY: replay-radar
 replay-radar:
 > $(DOCKER_RUN) $(IMAGE) bash -c 'bash tools/replay/run_radar_preproc_replay.sh $(BAG) $(RATE)'
+
+.PHONY: replay-radar-features
+replay-radar-features:
+> $(DOCKER_RUN) $(IMAGE) bash -c 'bash tools/replay/run_radar_features_replay.sh $(BAG) $(RATE)'
