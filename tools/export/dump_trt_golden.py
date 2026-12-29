@@ -2,8 +2,10 @@
 
 Runs the Python TensorRT runtime (tools/export/verify_trt.py: TrtRunner) on --frames real validation
 keyframes and writes, per frame, every input and output tensor as raw little-endian float32 .bin plus a
-manifest.txt ("name role d0 d1 ..."). The C++ runtime must reproduce the outputs from the same inputs
-with the same engine (ros2_ws/src/rcf_fusion_trt: trt_parity).
+manifest.txt ("name role d0 d1 ..."), plus the Python decoder's detections of those outputs
+(decoded.bin: K x 11 float32 x y z w l h yaw vx vy score label; decoded.txt: K). The C++ runtime must
+reproduce the outputs from the same inputs with the same engine, and the C++ decoder the detections
+(ros2_ws/src/rcf_fusion_trt: trt_parity).
 
 nuScenes-derived: written under checkpoints/ (not tracked), never committed.
 
@@ -24,6 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from rcf.data.sample_cache import iter_shard, list_shards  # noqa: E402
 from rcf.export.deploy_model import MAX_POINTS  # noqa: E402
 from rcf.models.bev import BevGrid  # noqa: E402
+from rcf.models.centerpoint_head import decode  # noqa: E402
 from rcf.train.cache_dataset import collate, record_to_sample  # noqa: E402
 from verify_trt import TrtRunner, deploy_inputs  # noqa: E402
 
@@ -61,6 +64,9 @@ def main() -> None:
                 a.tofile(d / f"{name}.bin")
                 lines.append(" ".join([name, role] + [str(s) for s in a.shape]))
             (d / "manifest.txt").write_text("\n".join(lines) + "\n")
+            det = decode(tensors["heatmap"][0], tensors["regression"][0], grid)[0].astype("<f4")
+            np.ascontiguousarray(det).tofile(d / "decoded.bin")
+            (d / "decoded.txt").write_text(f"{len(det)}\n")
             n += 1
             if n >= args.frames:
                 break
