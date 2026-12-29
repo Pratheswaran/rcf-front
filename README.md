@@ -2,7 +2,7 @@
 
 **Degradation-aware camera + radar fusion with vehicle-dynamics ego-motion**: front-sector ADAS perception built the way a Tier 1 team would build it, from requirements to embedded deployment, validated on real data and in closed-loop simulation.
 
-[![docs](https://github.com/Pratheswaran/rcf-front/actions/workflows/docs.yml/badge.svg)](https://github.com/Pratheswaran/rcf-front/actions/workflows/docs.yml) · **[Engineering docs](https://pratheswaran.github.io/rcf-front)** (requirements, ODD, ADRs, test spec, traceability, verification reports)
+[![docs](https://github.com/Pratheswaran/rcf-front/actions/workflows/docs.yml/badge.svg)](https://github.com/Pratheswaran/rcf-front/actions/workflows/docs.yml) [![cpp](https://github.com/Pratheswaran/rcf-front/actions/workflows/cpp.yml/badge.svg)](https://github.com/Pratheswaran/rcf-front/actions/workflows/cpp.yml) · **[Engineering docs](https://pratheswaran.github.io/rcf-front)** (requirements, ODD, ADRs, test spec, traceability, verification reports)
 
 > **Status (Dec 2026):** perception model complete on nuScenes (Weeks 4-5); release v0.1 (ego-motion) tagged. Next: corruption library and reliability-gated fusion, then C++ ROS 2 + TensorRT deployment. Target v1.0: April 2027.
 

@@ -1,0 +1,52 @@
+# Build and test the ROS 2 C++ workspace on every change to it.
+# Runs in the official ROS 2 Humble image; dependencies come from the packages' package.xml (rosdep).
+# The golden-file tests use the committed synthetic files (nuScenes-derived ones are local only: licence).
+name: cpp
+
+on:
+  push:
+    branches: [main]
+    paths: ["ros2_ws/**", ".github/workflows/cpp.yml"]
+  pull_request:
+    paths: ["ros2_ws/**", ".github/workflows/cpp.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-22.04
+    container: ros:humble-ros-base
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies (rosdep)
+        run: |
+          apt-get update
+          rosdep update --rosdistro humble
+          rosdep install --from-paths ros2_ws/src --ignore-src --rosdistro humble -y
+
+      - name: Build (Release, warnings as errors in the core libraries)
+        run: |
+          source /opt/ros/humble/setup.bash
+          cd ros2_ws
+          colcon build --cmake-args -DCMAKE_BUILD_TYPE=Release --event-handlers console_cohesion+
+
+      - name: Unit and golden-output tests
+        run: |
+          source /opt/ros/humble/setup.bash
+          cd ros2_ws
+          colcon test --event-handlers console_direct+
+          colcon test-result --verbose
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ctest-results
+          path: ros2_ws/build/*/test_results/
+          if-no-files-found: ignore
