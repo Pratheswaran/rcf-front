@@ -12,6 +12,10 @@ this measures what each costs, with image, calibration and model unchanged, on t
   scan_ref    keyframe scans, but moved to the NEWEST SCAN time/frame instead of the camera time
               (today's radar_preproc_node behaviour); ages relative to that scan
   no_dynprop  cache radar with the dyn_prop column set to 0 (today's node publishes no dyn_prop)
+  causal_odom causal selection with poses DEAD-RECKONED from CAN like the C++ chain (ego_motion EKF on
+              wheels + IMU + steering -> twist -> planar integration, rcf_radar_preproc EgoOdometry) instead
+              of the dataset's map poses: the remaining difference of radar_preproc_node (scenes without CAN
+              fall back to map poses and are counted)
 
 Writes docs/04_verification/reports/data/radar_skew.json.
 
@@ -38,6 +42,8 @@ from rcf.data.front_zone import CLASS_GROUPS  # noqa: E402
 from rcf.data.nuscenes_front import RADAR, RADAR_FIELDS, _calibration, _ego_pose, load_front_sample  # noqa: E402
 from rcf.data.radar_accum import RadarSweep, accumulate  # noqa: E402
 from rcf.data.sample_cache import iter_shard, list_shards  # noqa: E402
+from rcf.ego.can_signals import load_scene_can, rpm_to_mps  # noqa: E402
+from rcf.ego.ekf import run_ekf  # noqa: E402
 from rcf.eval.detection import evaluate  # noqa: E402
 from rcf.models.centerpoint_head import decode  # noqa: E402
 from rcf.models.fusion import FusionBEV  # noqa: E402
@@ -45,6 +51,46 @@ from rcf.train.cache_dataset import collate, record_to_sample  # noqa: E402
 
 F = {n: i for i, n in enumerate(RADAR_FIELDS)}
 N_SCANS = 5
+# rcf_ego_motion VehicleCalibration (Week 3 values)
+RADIUS, RATIO, OFFSET, WHEELBASE = 0.302, 15.01, 0.0157, 2.588
+
+
+class Odometry:
+    """Python twin of the C++ chain's ego motion: run_ekf on CAN (as ego_motion_node) -> twist, integrated
+    like rcf_radar_preproc EgoOdometry (trapezoidal speed and yaw rate, midpoint heading)."""
+
+    def __init__(self, sc):
+        ev = [(t, "wheel", v) for t, v in zip(sc.wheel_t, rpm_to_mps(sc.wheel_rpm[:, 2:4].mean(axis=1), RADIUS))]
+        ev += [(t, "imu", r) for t, r in zip(sc.imu_t, sc.imu_yaw_rate)]
+        ev += [(t, "bicycle", np.tan((a - OFFSET) / RATIO) / WHEELBASE) for t, a in zip(sc.steer_t, sc.steer_rad)]
+        ev.sort(key=lambda e: e[0])
+        t, x, _ = run_ekf(ev)
+        keep = np.concatenate([[True], np.diff(t) > 0])
+        self.t = (sc.t0_us + t[keep] * 1e6).astype(np.int64)
+        v, r = x[keep, 0], x[keep, 1]
+        dt = np.diff(t[keep])
+        yaw = np.concatenate([[0.0], np.cumsum(0.5 * (r[1:] + r[:-1]) * dt)])
+        ds = 0.5 * (v[1:] + v[:-1]) * dt
+        mid = 0.5 * (yaw[1:] + yaw[:-1])
+        self.x = np.concatenate([[0.0], np.cumsum(ds * np.cos(mid))])
+        self.y = np.concatenate([[0.0], np.cumsum(ds * np.sin(mid))])
+        self.yaw, self.v_last, self.r_last = yaw, v[-1], r[-1]
+
+    def pose(self, t_us):
+        if t_us <= self.t[0]:
+            i = 0
+            x, y, yaw = self.x[0], self.y[0], self.yaw[0]
+        elif t_us >= self.t[-1]:
+            dt = (t_us - self.t[-1]) * 1e-6
+            yaw = self.yaw[-1] + self.r_last * dt
+            mid = 0.5 * (self.yaw[-1] + yaw)
+            x, y = self.x[-1] + self.v_last * dt * np.cos(mid), self.y[-1] + self.v_last * dt * np.sin(mid)
+        else:
+            x, y, yaw = (np.interp(t_us, self.t, a) for a in (self.x, self.y, self.yaw))
+        m = np.eye(4)
+        m[:2, :2] = [[np.cos(yaw), -np.sin(yaw)], [np.sin(yaw), np.cos(yaw)]]
+        m[0, 3], m[1, 3] = x, y
+        return m
 
 
 def sweeps_from(nusc, sd, n):
@@ -82,6 +128,7 @@ def main() -> None:
     ap.add_argument("--cache", default="/datasets/cache/nuscenes_front_trainval_v1")
     ap.add_argument("--dataroot", default="/datasets/nuscenes")
     ap.add_argument("--stride", type=int, default=10)
+    ap.add_argument("--variants", default="cache,rebuilt,causal,scan_ref,no_dynprop,causal_odom")
     args = ap.parse_args()
     repo = Path(__file__).resolve().parents[2]
 
@@ -94,11 +141,23 @@ def main() -> None:
     model.load_state_dict(ckpt["model"])
     model = model.cuda().eval()
 
-    variants = ["cache", "rebuilt", "causal", "scan_ref", "no_dynprop"]
+    variants = args.variants.split(",")
+    from nuscenes.can_bus.can_bus_api import NuScenesCanBus  # noqa: E402
+    canbus = NuScenesCanBus(dataroot=args.dataroot)
+    odo_cache = {}
+
+    def odometry(scene_name):
+        if scene_name not in odo_cache:
+            try:
+                odo_cache[scene_name] = Odometry(load_scene_can(canbus, scene_name))
+            except Exception:
+                odo_cache[scene_name] = None
+        return odo_cache[scene_name]
     preds = {v: [] for v in variants}
     gts, labels = [], []
     stats = {"rebuilt_max_abs_diff": 0.0, "rebuilt_count_mismatch": 0, "causal_shifted": 0,
-             "keyframe_radar_minus_cam_ms": [], "scan_ref_shift_m": []}
+             "keyframe_radar_minus_cam_ms": [], "scan_ref_shift_m": [], "odom_frames": 0, "odom_fallback_map": 0,
+             "odom_shift_m": []}
     count = 0
     for shard in list_shards(Path(args.cache)):
         for rec in iter_shard(shard, split="val"):
@@ -122,7 +181,21 @@ def main() -> None:
             while sd["timestamp"] > fs.cam_timestamp_us and sd["prev"]:
                 sd = nusc.get("sample_data", sd["prev"])
             stats["causal_shifted"] += int(sd["token"] != key_sd["token"])
-            radar["causal"] = build_radar(sweeps_from(nusc, sd, N_SCANS), fs.world_from_ego_cam, fs.cam_timestamp_us)
+            causal_sweeps = sweeps_from(nusc, sd, N_SCANS)
+            radar["causal"] = build_radar(causal_sweeps, fs.world_from_ego_cam, fs.cam_timestamp_us)
+            if "causal_odom" in variants:
+                odo = odometry(nusc.get("scene", nusc.get("sample", rec.key)["scene_token"])["name"])
+                if odo is None:
+                    stats["odom_fallback_map"] += 1
+                    radar["causal_odom"] = radar["causal"]
+                else:
+                    stats["odom_frames"] += 1
+                    ods = [RadarSweep(sw.points, sw.timestamp_us, sw.ego_from_radar, odo.pose(sw.timestamp_us))
+                           for sw in causal_sweeps]
+                    radar["causal_odom"] = build_radar(ods, odo.pose(fs.cam_timestamp_us), fs.cam_timestamp_us)
+                    if len(radar["causal_odom"]):
+                        stats["odom_shift_m"].append(float(np.median(np.linalg.norm(
+                            radar["causal_odom"][:, :2] - radar["causal"][:, :2], axis=1))))
             if key_sweeps:                                # reference = newest scan, its ego frame
                 radar["scan_ref"] = build_radar(key_sweeps, key_sweeps[0].world_from_ego, key_sweeps[0].timestamp_us)
                 if len(radar["scan_ref"]) == len(radar["rebuilt"]) and len(radar["rebuilt"]):
@@ -147,6 +220,10 @@ def main() -> None:
 
     lag = np.asarray(stats.pop("keyframe_radar_minus_cam_ms"))
     shift = np.asarray(stats.pop("scan_ref_shift_m"))
+    oshift = np.asarray(stats.pop("odom_shift_m"))
+    if len(oshift):
+        print(f"  causal_odom: {stats['odom_frames']} frames with CAN odometry, {stats['odom_fallback_map']} without "
+              f"(map poses); median point shift vs map poses {np.median(oshift):.3f} m (p95 {np.percentile(oshift, 95):.3f} m)")
     res = {"frames": len(gts), "stride": args.stride, "control": stats,
            "keyframe_radar_minus_camera_ms": {"median": float(np.median(lag)), "p5": float(np.percentile(lag, 5)),
                                               "p95": float(np.percentile(lag, 95)), "after_camera_share": float((lag > 0).mean())},
