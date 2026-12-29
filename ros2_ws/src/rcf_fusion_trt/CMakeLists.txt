@@ -10,8 +10,8 @@ set(RCF_WARNINGS -Wall -Wextra -Wpedantic -Wconversion -Werror)
 
 find_package(ament_cmake QUIET)
 
-# Decoder: plain C++17, no TensorRT/CUDA -> built and tested everywhere (CI included)
-add_library(rcf_fusion_decode src/decode.cpp)
+# Decoder + image preprocessing: plain C++17, no TensorRT/CUDA -> built and tested everywhere (CI included)
+add_library(rcf_fusion_decode src/decode.cpp src/image_preproc.cpp)
 target_include_directories(rcf_fusion_decode PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>)
@@ -26,6 +26,9 @@ if(ament_cmake_FOUND)
     ament_add_gtest(test_decode test/test_decode.cpp)
     target_link_libraries(test_decode rcf_fusion_decode)
     target_compile_definitions(test_decode PRIVATE GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/test/golden")
+    ament_add_gtest(test_image_preproc test/test_image_preproc.cpp)
+    target_link_libraries(test_image_preproc rcf_fusion_decode)
+    target_compile_definitions(test_image_preproc PRIVATE GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/test/golden")
   endif()
 else()
   enable_testing()
@@ -33,8 +36,12 @@ else()
   add_executable(test_decode test/test_decode.cpp)
   target_link_libraries(test_decode rcf_fusion_decode GTest::gtest_main)
   target_compile_definitions(test_decode PRIVATE GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/test/golden")
+  add_executable(test_image_preproc test/test_image_preproc.cpp)
+  target_link_libraries(test_image_preproc rcf_fusion_decode GTest::gtest_main)
+  target_compile_definitions(test_image_preproc PRIVATE GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/test/golden")
   include(GoogleTest)
   gtest_discover_tests(test_decode)
+  gtest_discover_tests(test_image_preproc)
 endif()
 
 # TensorRT runtime: only where CUDA + TensorRT are installed (dev image), skipped in CPU-only CI.
