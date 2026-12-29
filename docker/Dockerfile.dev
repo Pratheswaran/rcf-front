@@ -26,6 +26,17 @@ COPY docker/requirements-dev.txt /tmp/requirements-dev.txt
 RUN pip install --no-cache-dir --upgrade pip \
     && pip install --no-cache-dir -r /tmp/requirements-dev.txt
 
+# Week 9: deployment tooling, added as new layers so the layers above stay cached
+# TensorRT from NVIDIA's CUDA apt repository (already configured in the base image): C++ headers and
+# libraries for the fusion_trt node, the ONNX parser, trtexec, and the Python bindings (visible in the venv
+# through --system-site-packages)
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      libnvinfer-dev libnvonnxparsers-dev libnvinfer-bin python3-libnvinfer \
+    && rm -rf /var/lib/apt/lists/*
+ENV PATH=$PATH:/usr/src/tensorrt/bin
+COPY docker/requirements-deploy.txt /tmp/requirements-deploy.txt
+RUN pip install --no-cache-dir -r /tmp/requirements-deploy.txt
+
 # Load ROS 2 in every interactive shell
 RUN echo "source /opt/ros/humble/setup.bash" >> /etc/bash.bashrc
 WORKDIR /workspace

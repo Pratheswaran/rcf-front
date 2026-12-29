@@ -26,3 +26,14 @@ so the 15 GB rolling bag budget is generous.
 - **Slim the dev image now** (CUDA runtime base, CPU-only extras): rejected for now; TensorRT
   and CUDA plugin builds in Week 9 need the devel toolchain.
 - **Keep 20 GB and accept the warning:** rejected; a budget that is always red stops being useful.
+
+## Addendum (2026-12-29, Week 9): TensorRT in the dev image
+- **Measured:** adding TensorRT 11.5 (C++ headers and libraries, ONNX parser, `trtexec`, Python bindings)
+  and `onnxscript` grew `rcf-front-dev:latest` from 21.8 GB to **26.9 GB**.
+- **Measurement fix:** `disk_budget_check.py` added the full build-cache size to the image size, but build-cache
+  entries that point to the image's own layers are the same bytes on disk (46.5 GB reported, 27.1 GB real).
+  It now counts images, containers and volumes plus only the reclaimable part of the build cache.
+- **Decision:** Docker budget 25 -> **29 GB**; MCAP replay bags 10 -> **6 GB** (36 MB per scene measured:
+  about 160 scenes). Total planned budget unchanged.
+- **Consequence:** the slim runtime image (Week 13) matters more; TensorRT runtime-only libraries
+  (`libnvinfer-lean`/dispatch) are an option there.

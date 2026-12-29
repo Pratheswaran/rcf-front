@@ -39,13 +39,22 @@ def parse_size(text: str) -> float:
 
 
 def docker_bytes() -> float:
-    """Total size reported by `docker system df` (images, containers, volumes, build cache)."""
+    """Disk used by Docker: images, containers and volumes, plus only the RECLAIMABLE part of the build
+    cache. Build-cache entries that point to layers of an existing image are the same bytes on disk; adding
+    their full size double-counts them (46.5 GB reported vs 27 GB real after the Week 9 rebuild)."""
     try:
-        out = subprocess.run(["docker", "system", "df", "--format", "{{.Size}}"],
+        out = subprocess.run(["docker", "system", "df", "--format", "{{.Type}}\t{{.Size}}\t{{.Reclaimable}}"],
                              capture_output=True, text=True, timeout=60, check=True).stdout
     except (OSError, subprocess.SubprocessError):
         return float("nan")
-    return sum(parse_size(line) for line in out.splitlines() if line.strip())
+    total = 0.0
+    for line in out.splitlines():
+        parts = line.split("\t")
+        if len(parts) < 3:
+            continue
+        kind, size, reclaimable = parts[0].strip(), parts[1].strip(), parts[2].strip().split(" ")[0]
+        total += parse_size(reclaimable) if kind.lower().startswith("build") else parse_size(size)
+    return total
 
 
 def check(config: dict) -> tuple:

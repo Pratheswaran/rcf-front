@@ -1,0 +1,90 @@
+{
+  "version": "v0.2",
+  "onnx_file": "checkpoints/frozen/rcf_fusion_v0.2.onnx",
+  "sha256": "d3bb4a025d3d95f77031dc768d8d70da128dc592cafec1eb2304445c7e73a916",
+  "source_checkpoint": "checkpoints/frozen/rcf_fusion_v0.2.pt",
+  "source_sha256": "c99e05ba4228329d7506979e9b52c114283e4eefc90d19c212d27016d40d8aac",
+  "opset": 18,
+  "exporter": "torch.onnx dynamo (torch 2.14.1+cu130)",
+  "nodes": 348,
+  "operators": [
+    "Add",
+    "And",
+    "Cast",
+    "Clip",
+    "Concat",
+    "Conv",
+    "Div",
+    "Einsum",
+    "Expand",
+    "Floor",
+    "Gather",
+    "Greater",
+    "GreaterOrEqual",
+    "Less",
+    "Log",
+    "MatMul",
+    "MaxPool",
+    "Mul",
+    "Relu",
+    "Reshape",
+    "Resize",
+    "ScatterElements",
+    "Sigmoid",
+    "Slice",
+    "Softmax",
+    "Sub",
+    "Transpose",
+    "Unsqueeze",
+    "Where"
+  ],
+  "inputs": {
+    "image": [
+      1,
+      3,
+      448,
+      800
+    ],
+    "K": [
+      1,
+      3,
+      3
+    ],
+    "ego_from_cam": [
+      1,
+      4,
+      4
+    ],
+    "points": [
+      1,
+      1024,
+      8
+    ],
+    "point_mask": [
+      1,
+      1024
+    ]
+  },
+  "outputs": {
+    "heatmap": [
+      1,
+      4,
+      128,
+      128
+    ],
+    "regression": [
+      1,
+      10,
+      128,
+      128
+    ]
+  },
+  "verification": {
+    "frames": 50,
+    "max_abs_diff_heatmap": 0.00017547607421875,
+    "max_abs_diff_regression": 8.380413055419922e-05,
+    "frames_identical_detections": 50,
+    "frames_with_truncated_points": 0,
+    "onnxruntime_cpu_ms_median": 182.1544535000612
+  }
+}

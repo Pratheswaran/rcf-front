@@ -1,0 +1,2 @@
+# Deployment tooling (Week 9). onnxscript is required by the torch.export-based ONNX exporter.
+onnxscript==0.7.2
