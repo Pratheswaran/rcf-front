@@ -36,6 +36,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 ENV PATH=$PATH:/usr/src/tensorrt/bin
 COPY docker/requirements-deploy.txt /tmp/requirements-deploy.txt
 RUN pip install --no-cache-dir -r /tmp/requirements-deploy.txt
+# JPEG decoding in the fusion_trt node: libjpeg-turbo (the library family Pillow bundles), TurboJPEG API
+RUN apt-get update && apt-get install -y --no-install-recommends libturbojpeg0-dev \
+    && rm -rf /var/lib/apt/lists/*
 
 # Load ROS 2 in every interactive shell
 RUN echo "source /opt/ros/humble/setup.bash" >> /etc/bash.bashrc

@@ -65,6 +65,7 @@ inline uint8_t clip8(int32_t in) {
 }
 
 // rows: number of rows of `in` to process (in has width in_w), output width out_w.
+// The three channels are accumulated in one pass over the taps (one coefficient load per tap).
 void horizontal(const uint8_t* in, int in_w, int rows, uint8_t* out, int out_w, const Coeffs& c) {
   for (int yy = 0; yy < rows; ++yy) {
     const uint8_t* src = in + static_cast<size_t>(yy) * static_cast<size_t>(in_w) * 3;
@@ -72,31 +73,38 @@ void horizontal(const uint8_t* in, int in_w, int rows, uint8_t* out, int out_w, 
     for (int xx = 0; xx < out_w; ++xx) {
       const int xmin = c.bounds[static_cast<size_t>(xx) * 2], n = c.bounds[static_cast<size_t>(xx) * 2 + 1];
       const int32_t* k = c.k.data() + static_cast<size_t>(xx) * static_cast<size_t>(c.ksize);
-      for (int ch = 0; ch < 3; ++ch) {
-        int32_t ss0 = 1 << (kPrecisionBits - 1);
-        for (int x = 0; x < n; ++x) ss0 += static_cast<int32_t>(src[static_cast<size_t>(x + xmin) * 3 + static_cast<size_t>(ch)]) * k[x];
-        dst[static_cast<size_t>(xx) * 3 + static_cast<size_t>(ch)] = clip8(ss0);
+      const uint8_t* p = src + static_cast<size_t>(xmin) * 3;
+      int32_t s0 = 1 << (kPrecisionBits - 1), s1 = s0, s2 = s0;
+      for (int x = 0; x < n; ++x, p += 3) {
+        const int32_t w = k[x];
+        s0 += static_cast<int32_t>(p[0]) * w;
+        s1 += static_cast<int32_t>(p[1]) * w;
+        s2 += static_cast<int32_t>(p[2]) * w;
       }
+      dst[static_cast<size_t>(xx) * 3] = clip8(s0);
+      dst[static_cast<size_t>(xx) * 3 + 1] = clip8(s1);
+      dst[static_cast<size_t>(xx) * 3 + 2] = clip8(s2);
     }
   }
 }
 
-// in: `in_rows` rows of width w; vertical coefficients with bounds relative to row 0 of `in`.
+// in: rows of width w; vertical coefficients with bounds relative to row `row_offset` of the original.
+// Accumulates whole rows tap by tap (sequential memory access) instead of walking down columns.
+// Integer addition is associative, so the result is identical to Pillow's per-pixel loop.
 void vertical(const uint8_t* in, int w, uint8_t* out, int out_h, const Coeffs& c, int row_offset) {
+  const size_t row = static_cast<size_t>(w) * 3;
+  std::vector<int32_t> acc(row);
   for (int yy = 0; yy < out_h; ++yy) {
     const int ymin = c.bounds[static_cast<size_t>(yy) * 2] - row_offset, n = c.bounds[static_cast<size_t>(yy) * 2 + 1];
     const int32_t* k = c.k.data() + static_cast<size_t>(yy) * static_cast<size_t>(c.ksize);
-    uint8_t* dst = out + static_cast<size_t>(yy) * static_cast<size_t>(w) * 3;
-    for (int xx = 0; xx < w; ++xx) {
-      for (int ch = 0; ch < 3; ++ch) {
-        int32_t ss0 = 1 << (kPrecisionBits - 1);
-        for (int y = 0; y < n; ++y) {
-          ss0 += static_cast<int32_t>(in[(static_cast<size_t>(y + ymin) * static_cast<size_t>(w) + static_cast<size_t>(xx)) * 3 +
-                                         static_cast<size_t>(ch)]) * k[y];
-        }
-        dst[static_cast<size_t>(xx) * 3 + static_cast<size_t>(ch)] = clip8(ss0);
-      }
+    std::fill(acc.begin(), acc.end(), 1 << (kPrecisionBits - 1));
+    for (int y = 0; y < n; ++y) {
+      const uint8_t* src = in + static_cast<size_t>(y + ymin) * row;
+      const int32_t wgt = k[y];
+      for (size_t i = 0; i < row; ++i) acc[i] += static_cast<int32_t>(src[i]) * wgt;
     }
+    uint8_t* dst = out + static_cast<size_t>(yy) * row;
+    for (size_t i = 0; i < row; ++i) dst[i] = clip8(acc[i]);
   }
 }
 
