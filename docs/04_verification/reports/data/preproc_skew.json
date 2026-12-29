@@ -1,0 +1,54 @@
+{
+  "frames": 6019,
+  "stride": 1,
+  "variants": {
+    "train": {
+      "mAP": 0.3762052808879154,
+      "delta_points": 0.0,
+      "vru_recall_at_0.1fp": 0.3082304526748971,
+      "mean_abs_pixel_diff": 0.0,
+      "per_class_map": {
+        "car": 0.6813606171765894,
+        "truck_bus": 0.30428714849900174,
+        "pedestrian": 0.306732948583349,
+        "cyclist": 0.2124404092927215
+      }
+    },
+    "replicate": {
+      "mAP": 0.37611839281076115,
+      "delta_points": -0.008688807715423463,
+      "vru_recall_at_0.1fp": 0.3082304526748971,
+      "mean_abs_pixel_diff": 0.0,
+      "per_class_map": {
+        "car": 0.6813503510501445,
+        "truck_bus": 0.3042712960467686,
+        "pedestrian": 0.3067352214679583,
+        "cyclist": 0.21211670267817312
+      }
+    },
+    "direct_aa": {
+      "mAP": 0.37729274484369796,
+      "delta_points": 0.1087463955782575,
+      "vru_recall_at_0.1fp": 0.307681755829904,
+      "mean_abs_pixel_diff": 1.4384182228818647,
+      "per_class_map": {
+        "car": 0.6806803337230092,
+        "truck_bus": 0.3069050912322926,
+        "pedestrian": 0.30654507897770433,
+        "cyclist": 0.21504047544178578
+      }
+    },
+    "direct_noaa": {
+      "mAP": 0.37141421957962384,
+      "delta_points": -0.47910613082915443,
+      "vru_recall_at_0.1fp": 0.30246913580246915,
+      "mean_abs_pixel_diff": 1.9632946262626598,
+      "per_class_map": {
+        "car": 0.6753163996447777,
+        "truck_bus": 0.29736028382242813,
+        "pedestrian": 0.2937725598303923,
+        "cyclist": 0.21920763502089718
+      }
+    }
+  }
+}
