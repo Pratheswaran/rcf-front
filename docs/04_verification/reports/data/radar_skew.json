@@ -1,0 +1,81 @@
+{
+  "frames": 6019,
+  "stride": 1,
+  "control": {
+    "rebuilt_max_abs_diff": 0.0,
+    "rebuilt_count_mismatch": 0,
+    "causal_shifted": 5753
+  },
+  "keyframe_radar_minus_camera_ms": {
+    "median": 35.926,
+    "p5": 2.5438,
+    "p95": 69.1528,
+    "after_camera_share": 0.980561555075594
+  },
+  "scan_ref_median_point_shift_m": {
+    "median": 0.17234568297863007,
+    "p95": 0.6506761014461514
+  },
+  "variants": {
+    "cache": {
+      "mAP": 0.3762072220852864,
+      "delta_points": 0.0,
+      "vru_recall_at_0.1fp": 0.3082304526748971,
+      "per_class_map": {
+        "car": 0.6813549474950034,
+        "truck_bus": 0.3043136394816729,
+        "pedestrian": 0.30671849776846394,
+        "cyclist": 0.21244180359600534
+      },
+      "car_ave_mps": 0.7810406351845299
+    },
+    "rebuilt": {
+      "mAP": 0.37621253971198265,
+      "delta_points": 0.0005317626696255129,
+      "vru_recall_at_0.1fp": 0.3082304526748971,
+      "per_class_map": {
+        "car": 0.6813557911762571,
+        "truck_bus": 0.30432604553213716,
+        "pedestrian": 0.30672731170119083,
+        "cyclist": 0.2124410104383454
+      },
+      "car_ave_mps": 0.7810401072432009
+    },
+    "causal": {
+      "mAP": 0.3711766605819282,
+      "delta_points": -0.5030561503358177,
+      "vru_recall_at_0.1fp": 0.3102880658436214,
+      "per_class_map": {
+        "car": 0.6788167203819107,
+        "truck_bus": 0.3024095063054725,
+        "pedestrian": 0.3071873570066342,
+        "cyclist": 0.19629305863369545
+      },
+      "car_ave_mps": 0.7966991857945075
+    },
+    "scan_ref": {
+      "mAP": 0.3566322180075432,
+      "delta_points": -1.9575004077743208,
+      "vru_recall_at_0.1fp": 0.3015089163237311,
+      "per_class_map": {
+        "car": 0.6463001813782696,
+        "truck_bus": 0.297077293351408,
+        "pedestrian": 0.2891410958191922,
+        "cyclist": 0.19401030148130308
+      },
+      "car_ave_mps": 0.790104443136764
+    },
+    "no_dynprop": {
+      "mAP": 0.37134321274191795,
+      "delta_points": -0.4864009343368447,
+      "vru_recall_at_0.1fp": 0.29368998628257886,
+      "per_class_map": {
+        "car": 0.679996409699052,
+        "truck_bus": 0.30509228218530904,
+        "pedestrian": 0.2958377031596745,
+        "cyclist": 0.20444645592363636
+      },
+      "car_ave_mps": 0.8055639224130767
+    }
+  }
+}
