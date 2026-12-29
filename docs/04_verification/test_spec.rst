@@ -103,3 +103,28 @@ Test Specification
    Result (rcf_fusion_v0.2): mean coverage 89.8 %; below 88 %: truck/bus 0-15 m 71.3 % (62 calibration
    samples), pedestrian 0-15 m 87.7 %, pedestrian 15-30 m 87.7 %, cyclist 0-15 m 87.0 % (23 test samples),
    cyclist 30-50 m 87.2 %. Cause: few samples in rare cells and shift between recordings.
+
+.. test:: Mixed-precision engine accuracy
+   :id: TEST_SYS_003
+   :status: passed (fp16conv engine: -0.03 mAP pt; deployed chain about -0.6 pt, estimated)
+   :verifies: REQ_SYS_003
+
+   Build the TensorRT engine from the frozen FP32 model and run ``tools/export/eval_trt_map.py --stride 1``:
+   the frozen PyTorch FP32 model and the engine on all 6,019 validation keyframes, same evaluation code.
+   Pass if the engine loses at most 1.0 mAP point. Result (rcf_fusion_v0.2, TensorRT 11.5, mixed FP16
+   "fp16conv"): 0.3760 vs 0.3762, VRU recall unchanged. Including the deployed input pipeline (causal radar,
+   dead-reckoned odometry, single antialiased resize) the loss is about 0.6 points, summed from separately
+   measured parts (Week 9 report, section 7); end-to-end measurement pending the replay campaign.
+
+.. test:: Radar propagated to the camera timestamp
+   :id: TEST_SYS_006
+   :status: passed
+   :verifies: REQ_SYS_006
+
+   Replay scene-0061 through ego_motion_node and radar_preproc_node (``reference:=camera``) and compare
+   ``/radar/front/features`` with the Python training recipe at the camera timestamp
+   (``tools/replay/run_radar_features_replay.sh``). Pass if every camera image gets a cloud stamped with
+   the image time, the scan selection is identical and the position error is within dead-reckoning error.
+   Result: 222 clouds, 72,106 points, selection and rcs / age / dyn_prop exact, position median 3.2 cm.
+   Measured benefit (``tools/eval/radar_skew.py``): referencing radar to the scan time instead costs 1.96
+   mAP points.

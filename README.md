@@ -4,7 +4,7 @@
 
 [![docs](https://github.com/Pratheswaran/rcf-front/actions/workflows/docs.yml/badge.svg)](https://github.com/Pratheswaran/rcf-front/actions/workflows/docs.yml) [![cpp](https://github.com/Pratheswaran/rcf-front/actions/workflows/cpp.yml/badge.svg)](https://github.com/Pratheswaran/rcf-front/actions/workflows/cpp.yml) · **[Engineering docs](https://pratheswaran.github.io/rcf-front)** (requirements, ODD, ADRs, test spec, traceability, verification reports)
 
-> **Status (Dec 2026):** perception model complete on nuScenes (Weeks 4-5); release v0.1 (ego-motion) tagged. Next: corruption library and reliability-gated fusion, then C++ ROS 2 + TensorRT deployment. Target v1.0: April 2027.
+> **Status (Dec 29, 2026):** perception model frozen (v0.2: degradation-aware fusion, safety monitor, calibrated uncertainty); **C++ / ROS 2 / TensorRT perception chain running on replayed real data** (Weeks 8-9). Next: tracker + AEB demo, C++ safety monitor, CARLA closed-loop tests. Target v1.0: April 2027.
 
 ![Demo: nuScenes validation drive scene-0103](docs/assets/demo_scene-0103.gif)
 
@@ -13,28 +13,38 @@
 ## Results so far
 | Area | KPI | Target | Achieved |
 |---|---|---|---|
-| Detection (nuScenes front zone, 6,019 val frames) | mAP, centre-distance | beat both single sensors | **0.363** (camera 0.189, radar 0.121) |
-| Vulnerable road users | pedestrian + cyclist recall @ 0.1 FP/frame | beat both single sensors | **0.312** (camera 0.194, radar 0.118) |
-| Localisation | car position error | report | **0.43 m** (camera 0.75 m) |
-| Inference | GPU forward + decode, batch 1, RTX 4060 Laptop | 30 ms node budget | **10 ms median** (PyTorch bf16; TensorRT pending) |
+| Detection (nuScenes front zone, 6,019 val frames) | mAP, centre-distance | beat both single sensors | **0.376** (camera 0.189, radar 0.121) |
+| Vulnerable road users | pedestrian + cyclist recall @ 0.1 FP/frame | beat both single sensors | **0.308** (camera 0.194, radar 0.118) |
+| Sensor loss | camera or radar completely lost | no worse than the remaining sensor alone | **met** via health monitor + single-sensor fallback (REQ_SYS_017) |
+| Uncertainty | 90 % position radius, coverage per class x range | >= 88 % in every cell | 89.8 % mean, **5 of 12 cells below** (REQ_SYS_011 open) |
+| **Deployment** | TensorRT mixed-FP16 engine, mAP loss vs FP32 | <= 1.0 pt (REQ_SYS_003) | **0.03 pt** (0.3760 vs 0.3762); deployed chain about 0.6 pt (estimated) |
+| **Inference** | TensorRT engine, batch 1, RTX 4060 Laptop | - | **3.5 ms** (PyTorch FP32 13.4 ms) |
+| **C++ perception chain** | image + radar -> detections, `fusion_trt` node on replay | 30 ms node budget | **24.1 ms median / 27.9 ms p99**; detections identical to Python (1,579/1,579) |
 | Ego speed | wheel odometry vs reference | RMSE <= 0.1 m/s | 0.081 m/s (nuScenes-mini) |
 | Doppler compensation | stationary-target residual | <= 0.1 m/s | **0.087 m/s** (dataset's own: 0.183) |
 | Radar misalignment | injected offsets +/-3 deg | <= 0.3 deg in 30 s | converged in 0.1-8.3 s |
 
-Metrics are front-zone only and **not** comparable to the nuScenes leaderboard. Details, limitations and the negative results are in the [verification reports](https://pratheswaran.github.io/rcf-front).
+Metrics are front-zone only and **not** comparable to the nuScenes leaderboard. Laptop GPU, not an automotive SoC. Details, limitations and the negative results are in the [verification reports](https://pratheswaran.github.io/rcf-front).
 
 ## Engineering highlights
-- **Requirements-driven:** 16 system requirements with sphinx-needs traceability to tests and reports
-- **Data pipeline:** stream-and-prune ingestion of full nuScenes (45 GB downloaded instead of 293 GB) into a 3.1 GB sharded cache
-- **Vehicle dynamics:** wheel-radius calibration, bicycle-model EKF, lever-arm-correct radar ego-velocity, online misalignment estimation, CAN-vs-radar consistency monitor
-- **Honest validation:** pre-registered feasibility tests with controls; two attractive ideas (slip-based and camera-based wet-road detection) were rejected or flagged inconclusive, and the reasons are documented (tyre-temperature confound; only two independent rainy days in the dataset)
-- **Embedded constraints:** every model trained and run within an 8 GB laptop GPU (peak 2.3 GB)
+- **Train/deploy skew audit:** every way the deployed pipeline could see different inputs than training was measured on the full validation set, with a control row that must reproduce training exactly. Found: a plain (non-antialiased) resize costs **pedestrian AP -1.3 pt**; radar referenced to the scan instead of the image costs **-1.96 mAP pt**; a dropped radar feature costs **VRU recall -1.4 pt**; and **the nuScenes keyframe radar is recorded ~36 ms *after* the camera image in 98 % of frames**, so training used radar from the future (causal selection: -0.5 pt). The unfixed radar node would have failed the accuracy requirement while the FP16 engine itself costs 0.03 pt.
+- **TensorRT 11 deployment:** strongly typed mixed precision (ModelOpt AutoCast); root-caused wrong FP16 outputs to index arithmetic in FP16 by bisection; engine accepted by mAP on the full validation set, not by output equality ([ADR-0012](docs/adr/0012-fp16-mixed-precision-deployment.md))
+- **Verified C++ ports:** every Python step has a C++ twin checked by golden files (synthetic in CI, real data locally): EKF 7e-11, radar features 8e-6, decoder 5e-7, image decode + resize **bit-identical to Pillow** on real images
+- **ROS 2 nodes on real-time replay:** ego motion bit-identical to Python; full chain detections identical to Python; documented integration failures (out-of-order messages, DDS cross-talk, plugin dependency, non-deterministic engine)
+- **Degradation-aware perception:** 14 SOTIF triggering conditions x 5 severities, robustness matrix, health monitor (1.8 % false alarms) with single-sensor fallback, split-conformal uncertainty
+- **Vehicle dynamics:** wheel-radius calibration, bicycle-model EKF, lever-arm-correct radar ego-velocity, online misalignment estimation, CAN-vs-radar consistency monitor; dead-reckoning quality linked to detection accuracy (-0.1 mAP pt)
+- **Honest validation:** pre-registered feasibility tests with controls; rejected and inconclusive ideas, failed requirements and disproved hypotheses are documented, not hidden
+- **Requirements-driven:** system requirements with sphinx-needs traceability to tests and reports; ADRs for every significant decision
 
 ## Reproduce
 ```bash
 make docker-build                                                    # dev image (CUDA 13, ROS 2 Humble, PyTorch)
 make docker-run CMD="python tools/train/train_bev.py --model fusion --flip 0.5 --balance"
 make docker-run CMD="python tools/demo/render_drive.py --scene scene-0103"
+tools/export/autocast_fp16.sh fp16conv                               # ONNX -> mixed-FP16 TensorRT engine
+make ros-build                                                       # C++ nodes (TensorRT parts need the dev image)
+# full C++ chain on a replayed drive, checked against Python (inside the dev container, --gpus all):
+#   bash tools/replay/run_fusion_replay.sh outputs/mcap/scene-0061
 ```
 Dataset access (nuScenes + CAN bus expansion) and cache building: see the [data docs](https://pratheswaran.github.io/rcf-front).
 
@@ -43,8 +53,8 @@ Dataset access (nuScenes + CAN bus expansion) and cache building: see the [data 
 |---|---|
 | `docs/` | Requirements, architecture, safety analysis, verification reports, ADRs |
 | `perception/` | Python research package: data, ego-motion, models, training, evaluation |
-| `tools/` | Data pipeline, ego-motion studies, training, demo renderer |
-| `ros2_ws/src/` | C++ ROS 2 nodes (planned: ego-motion, radar preproc, TensorRT fusion, tracker, safety monitor) |
+| `tools/` | Data pipeline, ego-motion studies, training, evaluation and skew studies, ONNX/TensorRT export, replay checks |
+| `ros2_ws/src/` | C++ ROS 2 nodes: `rcf_ego_motion`, `rcf_radar_preproc`, `rcf_fusion_trt` (planned: tracker, safety monitor) |
 | `docker/` | Reproducible dev image |
 
 ## License
