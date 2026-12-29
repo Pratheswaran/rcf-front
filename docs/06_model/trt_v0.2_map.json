@@ -1,0 +1,60 @@
+{
+  "version": "v0.2",
+  "frames": 6019,
+  "stride": 1,
+  "requirement": "REQ_SYS_003: mAP loss <= 1.0 point vs FP32",
+  "results": {
+    "pytorch_fp32": {
+      "mAP": 0.37620680645906657,
+      "loss_points": 0.0,
+      "pass": true,
+      "vru_recall_at_0.1fp": 0.3082304526748971,
+      "per_class_map": {
+        "car": 0.6813603585776634,
+        "truck_bus": 0.30429455286840634,
+        "pedestrian": 0.3067277317828743,
+        "cyclist": 0.2124445826073223
+      },
+      "engine": null
+    },
+    "fp32": {
+      "mAP": 0.3761546969089692,
+      "loss_points": 0.005210955009737894,
+      "pass": true,
+      "vru_recall_at_0.1fp": 0.3083676268861454,
+      "per_class_map": {
+        "car": 0.6813172343453942,
+        "truck_bus": 0.30458102368793605,
+        "pedestrian": 0.3067699994900317,
+        "cyclist": 0.2119505301125149
+      },
+      "engine": "checkpoints/engines/rcf_fusion_v0.2_fp32.plan"
+    },
+    "fp16cal": {
+      "mAP": 0.3756908894171792,
+      "loss_points": 0.05159170418873593,
+      "pass": true,
+      "vru_recall_at_0.1fp": 0.3087791495198903,
+      "per_class_map": {
+        "car": 0.6802924339366462,
+        "truck_bus": 0.3057811869772175,
+        "pedestrian": 0.30801200320054756,
+        "cyclist": 0.2086779335543057
+      },
+      "engine": "checkpoints/engines/rcf_fusion_v0.2_fp16cal.plan"
+    },
+    "fp16conv": {
+      "mAP": 0.37595348342654245,
+      "loss_points": 0.025332303252412203,
+      "pass": true,
+      "vru_recall_at_0.1fp": 0.3083676268861454,
+      "per_class_map": {
+        "car": 0.6815805731229552,
+        "truck_bus": 0.30414477410135227,
+        "pedestrian": 0.30675729629443094,
+        "cyclist": 0.21133129018743135
+      },
+      "engine": "checkpoints/engines/rcf_fusion_v0.2_fp16conv.plan"
+    }
+  }
+}
