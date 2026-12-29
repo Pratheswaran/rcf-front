@@ -91,3 +91,15 @@ Test Specification
    the 602-frame subset), and the degraded mode is published.
    Result: camera lost 0.112, radar lost 0.176, 0 % false fallbacks on clean frames
    (``--supervised``). Latency: debounce logic unit-tested; end-to-end timing in the 10 Hz replay.
+
+.. test:: Calibrated position uncertainty coverage
+   :id: TEST_SYS_011
+   :status: failed (5 of 12 class/range cells below 88 % coverage)
+   :verifies: REQ_SYS_011
+
+   Run ``tools/eval/conformal_calibration.py`` on the frozen model: split validation by recording into a
+   calibration and a test half, calibrate 90 % position radii per class and range bin (0-15, 15-30,
+   30-50 m) on the first, and measure empirical coverage on the second. Pass if every cell reaches 88 %.
+   Result (rcf_fusion_v0.2): mean coverage 89.8 %; below 88 %: truck/bus 0-15 m 71.3 % (62 calibration
+   samples), pedestrian 0-15 m 87.7 %, pedestrian 15-30 m 87.7 %, cyclist 0-15 m 87.0 % (23 test samples),
+   cyclist 30-50 m 87.2 %. Cause: few samples in rare cells and shift between recordings.
