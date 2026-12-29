@@ -1,0 +1,26 @@
+{
+  "version": "v0.2",
+  "tag": "fp32_notf32",
+  "engine": "checkpoints/engines/rcf_fusion_v0.2_fp32_notf32.plan",
+  "engine_file_mb": 197.1,
+  "tensorrt": "11.5.0.63",
+  "gpu": "NVIDIA GeForce RTX 4060 Laptop GPU",
+  "frames": 50,
+  "accuracy_vs_frozen_pytorch": {
+    "max_abs_diff_heatmap": 0.0001544952392578125,
+    "max_abs_diff_regression": 7.49826431274414e-05,
+    "identical_detections_tol_1mm": 50,
+    "identical_detections_tol_5cm": 50,
+    "score_threshold": 0.3
+  },
+  "latency_ms": {
+    "tensorrt_median": 8.628487000351015,
+    "tensorrt_p99": 8.940793940473668,
+    "pytorch_fp32_median": 13.557024999954592,
+    "pytorch_fp32_p99": 14.599703889898592
+  },
+  "gpu_memory_mb": {
+    "tensorrt_activations": 78.0,
+    "pytorch_peak_allocated": 203.3
+  }
+}
