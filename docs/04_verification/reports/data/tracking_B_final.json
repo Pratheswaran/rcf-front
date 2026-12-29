@@ -1,0 +1,142 @@
+{
+  "scenes_half": "B",
+  "score": 0.3,
+  "match_m": 2.0,
+  "variants": {
+    "no_coast": {
+      "frames": 3087,
+      "odometry_fallback_frames": 0,
+      "tracker_ms_per_frame_python": 1.7206490975027582,
+      "ukf_covariance_repairs": 10,
+      "tracks": {
+        "car": {
+          "gt": 6498,
+          "tp": 4261,
+          "fp": 815,
+          "fn": 2237,
+          "vel_err_median": 0.24437229344579392,
+          "vel_err_mean": 0.5945364160843449,
+          "pos_err_median": 0.3102505410768973,
+          "own_det_err_median": 0.26137178314985715,
+          "own_trk_err_median": 0.3102505410768973,
+          "shift_from_own_det_median": 0.17061573269294825,
+          "shift_from_own_det_p95": 1.0191940887588533,
+          "idsw": 101,
+          "mota": 0.5147737765466298
+        },
+        "truck_bus": {
+          "gt": 1370,
+          "tp": 579,
+          "fp": 198,
+          "fn": 791,
+          "vel_err_median": 0.42285667367208457,
+          "vel_err_mean": 0.770384752977515,
+          "pos_err_median": 0.7615161230917394,
+          "own_det_err_median": 0.6481835194377835,
+          "own_trk_err_median": 0.7615161230917394,
+          "shift_from_own_det_median": 0.2947157101780799,
+          "shift_from_own_det_p95": 1.0920143663489332,
+          "idsw": 15,
+          "mota": 0.2671532846715329
+        },
+        "pedestrian": {
+          "gt": 3133,
+          "tp": 1088,
+          "fp": 495,
+          "fn": 2045,
+          "vel_err_median": 0.3945488532598425,
+          "vel_err_mean": 0.562406111591209,
+          "pos_err_median": 0.6104774425988548,
+          "own_det_err_median": 0.3797564704869467,
+          "own_trk_err_median": 0.6104774425988548,
+          "shift_from_own_det_median": 0.5912301180265765,
+          "shift_from_own_det_p95": 1.9966039890490166,
+          "idsw": 143,
+          "mota": 0.1436323013086499
+        },
+        "cyclist": {
+          "gt": 547,
+          "tp": 134,
+          "fp": 20,
+          "fn": 413,
+          "vel_err_median": 0.14586047052743645,
+          "vel_err_mean": 0.41421405479279316,
+          "pos_err_median": 0.4294320970804941,
+          "own_det_err_median": 0.3348682346938764,
+          "own_trk_err_median": 0.4294320970804941,
+          "shift_from_own_det_median": 0.3385172809970481,
+          "shift_from_own_det_p95": 1.5778750017981042,
+          "idsw": 11,
+          "mota": 0.1882998171846435
+        },
+        "all": {
+          "gt": 11548,
+          "tp": 6062,
+          "fp": 1528,
+          "fn": 5486,
+          "vel_err_median": 0.27807150507206974,
+          "vel_err_mean": 0.6015795073676746,
+          "pos_err_median": 0.38065027779414606,
+          "own_det_err_median": 0.29519805472659694,
+          "own_trk_err_median": 0.38065027779414606,
+          "shift_from_own_det_median": 0.22191280544167138,
+          "shift_from_own_det_p95": 1.3123878293594748,
+          "idsw": 270,
+          "mota": 0.3692414270869414
+        }
+      }
+    }
+  },
+  "detections": {
+    "car": {
+      "gt": 6498,
+      "tp": 4832,
+      "fp": 1315,
+      "fn": 1666,
+      "vel_err_median": 0.18237894028425217,
+      "vel_err_mean": 0.7483403459207539,
+      "pos_err_median": 0.2717851549386978,
+      "moda": 0.541243459526008
+    },
+    "truck_bus": {
+      "gt": 1370,
+      "tp": 661,
+      "fp": 366,
+      "fn": 709,
+      "vel_err_median": 0.1906767636537552,
+      "vel_err_mean": 0.8879466165454548,
+      "pos_err_median": 0.6131155490875244,
+      "moda": 0.21532846715328469
+    },
+    "pedestrian": {
+      "gt": 3133,
+      "tp": 1290,
+      "fp": 992,
+      "fn": 1843,
+      "vel_err_median": 0.41128745675086975,
+      "vel_err_mean": 0.6294389637546296,
+      "pos_err_median": 0.33136066794395447,
+      "moda": 0.0951165017555059
+    },
+    "cyclist": {
+      "gt": 547,
+      "tp": 167,
+      "fp": 89,
+      "fn": 380,
+      "vel_err_median": 0.11980720609426498,
+      "vel_err_mean": 0.5568035767067915,
+      "pos_err_median": 0.331224262714386,
+      "moda": 0.14259597806215718
+    },
+    "all": {
+      "gt": 11548,
+      "tp": 6950,
+      "fp": 2762,
+      "fn": 4598,
+      "vel_err_median": 0.2281794399023056,
+      "vel_err_mean": 0.7349461475653432,
+      "pos_err_median": 0.29741963744163513,
+      "moda": 0.3626602009005888
+    }
+  }
+}
