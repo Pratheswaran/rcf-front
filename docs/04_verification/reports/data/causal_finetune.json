@@ -1,0 +1,80 @@
+{
+  "stride": 1,
+  "models": {
+    "D": "checkpoints/frozen/rcf_fusion_v0.2.pt",
+    "E": "checkpoints/fusion_causal_ft/best.pt",
+    "E0": "checkpoints/fusion_orig_ft_ctrl/best.pt"
+  },
+  "caches": {
+    "original": "/datasets/cache/nuscenes_front_trainval_v1",
+    "causal": "/datasets/cache/nuscenes_front_trainval_v1_causal"
+  },
+  "results": {
+    "D@original": {
+      "mAP": 0.37620829421150415,
+      "vru_recall_at_0.1fp": 0.3082304526748971,
+      "per_class_map": {
+        "car": 0.6813668615099892,
+        "truck_bus": 0.30430105221751635,
+        "pedestrian": 0.3067238901161112,
+        "cyclist": 0.21244137300240007
+      },
+      "frames": 6019
+    },
+    "E@original": {
+      "mAP": 0.36889353342677383,
+      "vru_recall_at_0.1fp": 0.31262002743484224,
+      "per_class_map": {
+        "car": 0.6930422823344864,
+        "truck_bus": 0.2651695810476098,
+        "pedestrian": 0.31388703568642956,
+        "cyclist": 0.2034752346385695
+      },
+      "frames": 6019
+    },
+    "E0@original": {
+      "mAP": 0.35771402881383324,
+      "vru_recall_at_0.1fp": 0.2909465020576132,
+      "per_class_map": {
+        "car": 0.6639167302818677,
+        "truck_bus": 0.28472383835023685,
+        "pedestrian": 0.2884731760729659,
+        "cyclist": 0.19374237055026264
+      },
+      "frames": 6019
+    },
+    "D@causal": {
+      "mAP": 0.3711771974494178,
+      "vru_recall_at_0.1fp": 0.31015089163237314,
+      "per_class_map": {
+        "car": 0.6788111465593061,
+        "truck_bus": 0.30241641077078374,
+        "pedestrian": 0.30718640380525297,
+        "cyclist": 0.1962948286623284
+      },
+      "frames": 6019
+    },
+    "E@causal": {
+      "mAP": 0.36553921843142645,
+      "vru_recall_at_0.1fp": 0.3094650205761317,
+      "per_class_map": {
+        "car": 0.6909919059852131,
+        "truck_bus": 0.2645179434216442,
+        "pedestrian": 0.3133576693539897,
+        "cyclist": 0.19328935496485894
+      },
+      "frames": 6019
+    },
+    "E0@causal": {
+      "mAP": 0.3523355240099158,
+      "vru_recall_at_0.1fp": 0.2946502057613169,
+      "per_class_map": {
+        "car": 0.6595256925468569,
+        "truck_bus": 0.28146421645595343,
+        "pedestrian": 0.2899212977036362,
+        "cyclist": 0.17843088933321677
+      },
+      "frames": 6019
+    }
+  }
+}

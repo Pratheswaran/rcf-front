@@ -209,7 +209,7 @@ the raw sweeps matches the cache exactly):
   exact, position median 3.2 cm, p95 13 cm (odometry instead of map poses; the full-set study measured
   3.6 cm and -0.10 pt for this).
 * Accepted: causal selection (-0.50 pt) instead of waiting for the next scan (+36 to +69 ms latency).
-  Follow-up: fine-tuning on causal radar (section 6).
+  Fine-tuning on causal radar did not beat the frozen model (section 6).
 
 5. The C++ perception chain on replay
 -------------------------------------
@@ -264,8 +264,39 @@ CUDA port of the integer resize are the next optimisation. GPU memory: engine ac
 6. Causal-radar fine-tuning
 ---------------------------
 
-*Pending:* run E (run D fine-tuned on a cache with causal radar, ``tools/data/derive_causal_cache.py``) and
-control E0 (same training on the original cache) are training; results will be added here.
+Question: does training on causal radar recover the 0.5 points that causal selection costs the frozen model?
+``tools/data/derive_causal_cache.py`` copied the training cache and replaced only the radar with causal
+radar (34,149 samples; the newest scan changed in 95.7 %); images, labels and validity masks are identical.
+Run D was fine-tuned for 3 epochs (lr 1e-4, run D's augmentation recipe, best epoch by validation mAP) on
+the causal cache (**run E**) and, as a control, on the original cache (**run E0**). Every model was scored
+on both validation sets (``tools/eval/eval_cache_map.py``, 6,019 frames, mAP with VRU recall in brackets):
+
+.. list-table::
+   :header-rows: 1
+
+   * - Model
+     - Original radar
+     - Causal radar (deployment)
+   * - D (frozen v0.2)
+     - **0.3762** (0.308)
+     - **0.3712** (0.310)
+   * - E: + 3 epochs on causal radar (best: epoch 1)
+     - 0.3689 (0.313)
+     - 0.3655 (0.309)
+   * - E0: + 3 epochs on original radar (control, best: epoch 3)
+     - 0.3577 (0.291)
+     - 0.3523 (0.295)
+
+* **The fine-tuning recipe itself degrades the model:** the control loses 1.9 points on both validation
+  sets. Restarting the optimiser on a converged model with strong augmentation (dropout, corruptions) and
+  lr 1e-4 perturbs it more than 3 epochs can repair. Run D therefore **stays the deployed model**.
+* **Under the same recipe, causal training data is clearly better for deployment:** E beats E0 by
+  1.3 points on causal radar (and by 1.1 on original radar), far above the GPU noise (about 0.01) and the
+  typical seed-to-seed spread (about 0.3, not measured here). Training on present-only radar is the right
+  direction; this recipe was the wrong vehicle for it.
+* Open item, not pursued now: a full fine-tune from run B (the way D was made) on causal radar, or a much
+  smaller learning rate. Expected gain is at most the 0.5 points; it does not change the REQ_SYS_003
+  verdict.
 
 7. Accuracy budget of the deployed chain
 ----------------------------------------
@@ -302,7 +333,8 @@ control E0 (same training on the original cache) are training; results will be a
 * **Most accuracy risk in deployment is around the model, not in it.** Input wiring (radar time reference,
   a missing feature, resize filter) mattered up to 60x more than the precision of the engine.
 * **Controls make tables trustworthy:** every skew study has a row that redoes the training recipe and must
-  reproduce the reference exactly.
+  reproduce the reference exactly; without the E0 control, run E would have read as "causal training costs
+  0.6 points" instead of "the recipe costs 1.9, causal data recovers 1.3".
 * **Integration details are invisible until C++:** the plugin dependency appeared in three places (runtime,
   Python, build); a lost build-file edit came from resetting a working copy with uncommitted work.
 
