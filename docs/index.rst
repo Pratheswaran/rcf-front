@@ -22,6 +22,12 @@ RCF-Front Engineering Documentation
 
 .. toctree::
    :maxdepth: 2
+   :caption: Architecture
+
+   03_architecture/icd
+
+.. toctree::
+   :maxdepth: 2
    :caption: Data
 
    05_data/nuscenes_front_mini

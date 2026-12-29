@@ -15,7 +15,8 @@ ros2_ws/install/rcf_ego_motion/lib/rcf_ego_motion/ego_motion_node &
 EGO=$!
 ros2_ws/install/rcf_radar_preproc/lib/rcf_radar_preproc/radar_preproc_node --ros-args -p reference:=camera &
 RADAR=$!
-ros2_ws/install/rcf_fusion_trt/lib/rcf_fusion_trt/fusion_trt_node --ros-args -p engine:="$ENGINE" &
+ros2_ws/install/rcf_fusion_trt/lib/rcf_fusion_trt/fusion_trt_node --ros-args -p engine:="$ENGINE" \
+  --params-file ros2_ws/src/rcf_fusion_trt/config/uncertainty.yaml &
 FUSION=$!
 python tools/replay/check_fusion_trt.py --bag "$BAG" --engine "$ENGINE" &
 CHECK=$!

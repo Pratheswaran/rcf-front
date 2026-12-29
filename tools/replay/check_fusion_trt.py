@@ -9,7 +9,9 @@ JPEG from the recording, intrinsics from camera_info, camera mounting from /tf, 
   B  the Python training recipe with the dataset's map poses (rcf.data.radar_features) -> adds the
      radar_preproc odometry difference: the whole C++ chain vs Python
 Detections with score >= 0.3 are matched one-to-one (same class, centre distance); reported: unmatched
-detections at 5 cm and at 0.5 m, and the centre distance of matched pairs.
+detections at 5 cm and at 0.5 m, and the centre distance of matched pairs. The typed output
+/perception/objects (rcf_msgs/DetectedObjectArray) must carry the same objects as the markers, with the
+covariance of the conformal radius of each object's class and range bin (config/uncertainty.yaml).
 
 Example (inside the dev container, --gpus all; normally started by run_fusion_replay.sh):
     python tools/replay/check_fusion_trt.py --bag outputs/mcap/scene-0061
@@ -29,6 +31,11 @@ from rclpy.qos import QoSProfile
 from rosbags.highlevel import AnyReader
 from sensor_msgs.msg import PointCloud2
 from visualization_msgs.msg import MarkerArray
+
+try:
+    from rcf_msgs.msg import DetectedObjectArray
+except ImportError:          # workspace not sourced: skip the typed-output check
+    DetectedObjectArray = None
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "perception"))
@@ -73,7 +80,7 @@ def main() -> None:
 
     rclpy.init()
     node = rclpy.create_node("fusion_trt_check")
-    dets, feats, last = {}, {}, [None]
+    dets, feats, objs, last = {}, {}, {}, [None]
 
     def on_dets(msg):
         rows = []
@@ -90,7 +97,13 @@ def main() -> None:
     def on_feats(msg):
         feats[stamp_us(msg.header.stamp)] = cloud_array(msg, list(COLUMNS)) if msg.width else np.zeros((0, 8))
 
+    def on_objs(msg):
+        objs[stamp_us(msg.header.stamp)] = [(o.position.x, o.position.y, o.classification,
+                                              o.position_covariance[0], o.velocity_covariance[0]) for o in msg.objects]
+
     node.create_subscription(MarkerArray, "/perception/detections", on_dets, QoSProfile(depth=100))
+    if DetectedObjectArray is not None:
+        node.create_subscription(DetectedObjectArray, "/perception/objects", on_objs, QoSProfile(depth=100))
     node.create_subscription(PointCloud2, "/radar/front/features", on_feats, QoSProfile(depth=100))
     print("check_fusion_trt: listening on /perception/detections ...", flush=True)
     start, max_pub = time.monotonic(), 0
@@ -109,6 +122,28 @@ def main() -> None:
     from rcf.models.bev import BevGrid  # noqa: E402
     from rcf.models.centerpoint_head import decode  # noqa: E402
     from verify_trt import TrtRunner  # noqa: E402
+
+    # typed output: same objects as the markers, covariance from the conformal table
+    import yaml  # noqa: E402
+    params = yaml.safe_load((ROOT / "ros2_ws/src/rcf_fusion_trt/config/uncertainty.yaml").read_text())["fusion_trt"]["ros__parameters"]
+    bins = params["range_bins"]
+
+    def expected_var(kind, label, rng):
+        b = 0
+        while b + 2 < len(bins) and rng >= bins[b + 1]:
+            b += 1
+        return (params[f"{kind}_r90_{CLASSES[int(label)]}"][b] / 2.1459660262893472) ** 2
+
+    typed = {"frames": len(objs), "object_mismatch": 0, "cov_max_rel_err": 0.0}
+    for t, ol in objs.items():
+        md = dets.get(t, np.zeros((0, 3)))
+        if len(ol) != len(md) or (len(ol) and np.abs(np.array([o[:3] for o in ol]) - md).max() > 1e-4):
+            typed["object_mismatch"] += 1
+        for x, y, lab, pv, vv in ol:
+            r = float(np.hypot(x, y))
+            for got, kind in ((pv, "position"), (vv, "velocity")):
+                e = expected_var(kind, lab, r)
+                typed["cov_max_rel_err"] = max(typed["cov_max_rel_err"], abs(got - e) / e)
 
     sweeps, world_from_ego, cams = load_bag(bag)
     ts = [s.timestamp_us for s in sweeps]
@@ -174,7 +209,10 @@ def main() -> None:
 
     print(f"\nC++ fusion_trt node vs Python pipeline (same engine) on {frames} images, {node_dets} node detections "
           f"(score >= {SCORE}); publishers {max_pub}")
-    out_res = {"bag": str(bag), "frames": frames, "node_detections": node_dets, "publishers": max_pub, "comparisons": {}}
+    print(f"  typed /perception/objects: {typed['frames']} frames, {typed['object_mismatch']} differ from the markers, "
+          f"covariance max relative error {typed['cov_max_rel_err']:.1e} vs the conformal table")
+    out_res = {"bag": str(bag), "frames": frames, "node_detections": node_dets, "publishers": max_pub,
+               "typed_output": typed, "comparisons": {}}
     for name, r in res.items():
         d = np.asarray(r["dist"])
         summ = {"reference_detections": r["ref_dets"], "unmatched_at_5cm": r["un5cm"], "unmatched_at_0.5m": r["un50cm"],

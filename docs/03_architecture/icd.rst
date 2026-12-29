@@ -1,0 +1,68 @@
+Interface control document (ICD)
+================================
+
+Topics between the RCF-Front nodes as implemented (Week 10). Frames: ``base_link`` = vehicle frame (x
+forward, y left, z up, origin at the rear axle as in nuScenes); all stamps are sensor times, not receive
+times. Rates are those of the nuScenes recordings used for replay.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 22 12 10 34
+
+   * - Topic
+     - Type
+     - Producer -> consumer
+     - Rate
+     - Content and contract
+   * - ``/vehicle/wheel_speeds``, ``/vehicle/imu``, ``/vehicle/steering``
+     - sensor_msgs/JointState, Imu, JointState
+     - vehicle (CAN) -> ego_motion
+     - 50-100 Hz
+     - wheel speeds (rpm, FL FR RL RR), IMU yaw rate (rad/s), steering-wheel angle (rad)
+   * - ``/ego/twist``
+     - geometry_msgs/TwistWithCovarianceStamped
+     - ego_motion -> radar_preproc (later tracker, AEB)
+     - per CAN measurement (~100 Hz)
+     - speed (m/s, linear.x) and yaw rate (rad/s, angular.z) with variances; 20 ms reorder delay
+   * - ``/radar/front/points``
+     - sensor_msgs/PointCloud2
+     - radar -> radar_preproc
+     - 13 Hz
+     - radar frame; fields x y z rcs vx_comp vy_comp dyn_prop (float32)
+   * - ``/camera/front/image/compressed``, ``/camera/front/camera_info``
+     - CompressedImage, CameraInfo
+     - camera -> radar_preproc (stamp), fusion_trt
+     - 12 Hz
+     - original JPEG 1600x900; intrinsics of the original image
+   * - ``/tf``, ``/tf_static``
+     - tf2_msgs/TFMessage
+     - calibration -> radar_preproc, fusion_trt
+     - -
+     - ``base_link -> radar_front``, ``base_link -> cam_front`` mountings
+   * - ``/radar/front/features``
+     - sensor_msgs/PointCloud2
+     - radar_preproc -> fusion_trt
+     - one per image
+     - **model radar input**: ``base_link`` at the image time, stamped with the image time; fields x y z rcs vx
+       vy age dyn_prop (float32), newest scans first; causal selection of up to 5 scans within 0.5 s
+       (REQ_SYS_006; ``rcf_radar_preproc/radar_features.hpp``)
+   * - ``/perception/objects``
+     - rcf_msgs/DetectedObjectArray
+     - fusion_trt -> tracker
+     - one per image
+     - detections with score >= 0.3: class, score, centre, yaw, size (l w h), velocity, 2x2 position and
+       velocity covariance from the conformal 90 % radius of the class and range bin
+   * - ``/perception/detections``
+     - visualization_msgs/MarkerArray
+     - fusion_trt -> visualisation
+     - one per image
+     - the same objects as boxes, for Foxglove
+   * - ``/perception/tracks``
+     - rcf_msgs/TrackedObjectArray
+     - tracker -> AEB demo (planned, Week 10)
+     - per image
+     - REQ_SYS_013: track ID, class, existence probability, state, covariances, time-to-collision
+
+Latency budget (node processing, p99): ego_motion 2 ms, radar_preproc 5 ms, fusion_trt 30 ms, tracker 5 ms;
+end to end <= 100 ms (REQ_SYS_001). Measured so far: ego_motion 0.5 ms max, radar_preproc 0.45 ms max per
+cloud, fusion_trt 27.9 ms p99 (Week 9 report).

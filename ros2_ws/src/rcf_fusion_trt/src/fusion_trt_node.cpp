@@ -6,10 +6,10 @@
 //                                             x y z rcs vx vy age dyn_prop in base_link at the image time,
 //                                             stamped with the image time
 //             /tf, /tf_static                 base_link -> cam_front (camera mounting)
-// Publishes   /perception/detections          visualization_msgs/MarkerArray, one CUBE per detection with
-//                                             score >= score_threshold: ns = class, pose = centre + yaw,
-//                                             scale = l w h, text = "score vx vy" (temporary transport until
-//                                             a typed object message, Week 10)
+// Publishes   /perception/objects             rcf_msgs/DetectedObjectArray (score >= score_threshold), with
+//                                             position / velocity covariance from the conformal 90 % radius of
+//                                             the class and range bin (config/uncertainty.yaml)
+//             /perception/detections          visualization_msgs/MarkerArray, the same objects as CUBEs (Foxglove)
 //
 // Image and radar are paired by EXACT stamp (radar_preproc stamps its cloud with the image time).
 // Pipeline per pair (every step verified against Python, Week 9): libjpeg-turbo decode -> antialiased
@@ -32,6 +32,8 @@
 #include <tf2_msgs/msg/tf_message.hpp>
 #include <visualization_msgs/msg/marker_array.hpp>
 
+#include "rcf_msgs/msg/detected_object_array.hpp"
+
 #include "rcf_fusion_trt/decode.hpp"
 #include "rcf_fusion_trt/image_preproc.hpp"
 #include "rcf_fusion_trt/jpeg_decode.hpp"
@@ -47,6 +49,7 @@ namespace {
 
 constexpr int kW = 800, kH = 448, kMaxPoints = 1024, kFeat = 8;
 const char* kClasses[] = {"car", "truck_bus", "pedestrian", "cyclist"};
+const double kSigmaPerR90 = 1.0 / 2.1459660262893472;   // isotropic 2D Gaussian: r90 = sigma * sqrt(2 ln 10)
 
 std::int64_t toUs(const builtin_interfaces::msg::Time& t) {
   return static_cast<std::int64_t>(t.sec) * 1000000 + static_cast<std::int64_t>(t.nanosec / 1000);
@@ -89,6 +92,17 @@ class FusionTrtNode : public rclcpp::Node {
     hm_.resize(engine_->tensor("heatmap").numel);
     reg_.resize(engine_->tensor("regression").numel);
 
+    range_bins_ = declare_parameter("range_bins", std::vector<double>{});
+    for (int c = 0; c < 4; ++c) {
+      pos_r90_[static_cast<std::size_t>(c)] = declare_parameter("position_r90_" + std::string(kClasses[c]), std::vector<double>{});
+      vel_r90_[static_cast<std::size_t>(c)] = declare_parameter("velocity_r90_" + std::string(kClasses[c]), std::vector<double>{});
+      have_uncertainty_ = !range_bins_.empty() && pos_r90_[static_cast<std::size_t>(c)].size() + 1 == range_bins_.size() &&
+                          vel_r90_[static_cast<std::size_t>(c)].size() + 1 == range_bins_.size() && (c == 0 || have_uncertainty_);
+    }
+    if (!have_uncertainty_) {
+      RCLCPP_WARN(get_logger(), "no uncertainty parameters (--params-file config/uncertainty.yaml): covariances set to -1");
+    }
+    obj_pub_ = create_publisher<rcf_msgs::msg::DetectedObjectArray>("/perception/objects", rclcpp::QoS(10));
     pub_ = create_publisher<MarkerArray>("/perception/detections", rclcpp::QoS(10));
     const auto sensor = rclcpp::SensorDataQoS().keep_last(10);
     img_sub_ = create_subscription<CompressedImage>("/camera/front/image/compressed", sensor,
@@ -216,7 +230,41 @@ class FusionTrtNode : public rclcpp::Node {
     (void)stamp;
   }
 
+  // conformal 90 % radius of a class at a range -> per-axis variance (the last bin also covers longer ranges)
+  double variance(const std::array<std::vector<double>, 4>& table, int label, double range) const {
+    if (!have_uncertainty_) return -1.0;
+    std::size_t b = 0;
+    while (b + 2 < range_bins_.size() && range >= range_bins_[b + 1]) ++b;
+    const double sigma = table[static_cast<std::size_t>(label)][b] * kSigmaPerR90;
+    return sigma * sigma;
+  }
+
   void publish(const builtin_interfaces::msg::Time& stamp, const std::vector<rcf_fusion_trt::Detection>& dets) {
+    rcf_msgs::msg::DetectedObjectArray objs;
+    objs.header.stamp = stamp;
+    objs.header.frame_id = "base_link";
+    for (const auto& d : dets) {
+      if (d.score < score_threshold_) continue;
+      rcf_msgs::msg::DetectedObject o;
+      o.classification = static_cast<uint8_t>(d.label);
+      o.score = d.score;
+      o.position.x = d.x;
+      o.position.y = d.y;
+      o.position.z = d.z;
+      o.yaw = d.yaw;
+      o.size.x = d.l;
+      o.size.y = d.w;
+      o.size.z = d.h;
+      o.velocity.x = d.vx;
+      o.velocity.y = d.vy;
+      const double range = std::hypot(static_cast<double>(d.x), static_cast<double>(d.y));
+      const auto pv = static_cast<float>(variance(pos_r90_, d.label, range));
+      const auto vv = static_cast<float>(variance(vel_r90_, d.label, range));
+      o.position_covariance = {pv, 0.0f, 0.0f, pv};
+      o.velocity_covariance = {vv, 0.0f, 0.0f, vv};
+      objs.objects.push_back(o);
+    }
+    obj_pub_->publish(objs);
     MarkerArray arr;
     Marker clear;
     clear.header.stamp = stamp;
@@ -276,6 +324,10 @@ class FusionTrtNode : public rclcpp::Node {
   std::map<std::int64_t, Timed<CompressedImage>> images_;
   std::map<std::int64_t, Timed<PointCloud2>> radar_;
   rclcpp::Publisher<MarkerArray>::SharedPtr pub_;
+  rclcpp::Publisher<rcf_msgs::msg::DetectedObjectArray>::SharedPtr obj_pub_;
+  std::vector<double> range_bins_;
+  std::array<std::vector<double>, 4> pos_r90_, vel_r90_;
+  bool have_uncertainty_ = false;
   rclcpp::Subscription<CompressedImage>::SharedPtr img_sub_;
   rclcpp::Subscription<CameraInfo>::SharedPtr info_sub_;
   rclcpp::Subscription<PointCloud2>::SharedPtr radar_sub_;
