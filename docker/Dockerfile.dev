@@ -31,7 +31,7 @@ RUN pip install --no-cache-dir --upgrade pip \
 # libraries for the fusion_trt node, the ONNX parser, trtexec, and the Python bindings (visible in the venv
 # through --system-site-packages)
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      libnvinfer-dev libnvonnxparsers-dev libnvinfer-bin python3-libnvinfer \
+      libnvinfer-dev libnvinfer-plugin-dev libnvonnxparsers-dev libnvinfer-bin python3-libnvinfer \
     && rm -rf /var/lib/apt/lists/*
 ENV PATH=$PATH:/usr/src/tensorrt/bin
 COPY docker/requirements-deploy.txt /tmp/requirements-deploy.txt
