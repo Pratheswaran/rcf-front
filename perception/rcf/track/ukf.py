@@ -33,21 +33,39 @@ class UKF:
         self.wm[0] = lam / self.c
         self.wc[0] = lam / self.c + (1 - alpha ** 2 + beta)
         self.repairs = 0   # times P had to be repaired (reported, should stay rare)
+        self.angle_caps = 0   # times the heading variance was capped (sigma points within +-90 deg)
 
     def _sigma(self):
         n = len(self.x)
         P = 0.5 * (self.P + self.P.T) + 1e-9 * np.eye(n)
-        try:
-            S = np.linalg.cholesky(self.c * P)
-        except np.linalg.LinAlgError:
-            # rounding made P slightly indefinite (P - K S K^T): repair with the nearest PSD matrix
-            w, V = np.linalg.eigh(P)
+        w, V = np.linalg.eigh(P)
+        if w.min() < 1e-9:
+            # rounding made P indefinite (P - K S K^T): repair with the nearest PSD matrix. The decision uses
+            # eigenvalues, not a failed Cholesky, so Python and C++ (rcf_tracker) repair in the same frames.
             P = (V * np.maximum(w, 1e-9)) @ V.T
             self.P = P
             self.repairs += 1
             UKF.total_repairs += 1
-            S = np.linalg.cholesky(self.c * P)
+        P = self._cap_angle(P)
+        S = np.linalg.cholesky(self.c * P)
         return np.vstack([self.x, self.x + S.T, self.x - S.T])
+
+    def _cap_angle(self, P):
+        """Scale the angle row/column (keeps P positive definite) so the sigma-point spread sqrt(c P_aa) of the
+        heading stays <= pi/2: a heading uncertainty beyond +-90 deg is not representable by sigma points, and
+        wrapping near +-180 deg is discontinuous (1e-16 rounding flips a point between +pi and -pi)."""
+        a = self.angle_idx
+        if a is None:
+            return P
+        cap = (np.pi / 2) ** 2 / self.c
+        if P[a, a] > cap:
+            f = np.sqrt(cap / P[a, a])
+            P = P.copy()
+            P[a, :] *= f
+            P[:, a] *= f
+            self.P = P
+            self.angle_caps += 1
+        return P
 
     def _mean(self, pts, w, angle):
         m = w @ pts

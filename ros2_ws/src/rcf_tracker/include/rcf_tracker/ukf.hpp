@@ -30,6 +30,7 @@ class Ukf {
   Eigen::VectorXd x;
   Eigen::MatrixXd P;
   int repairs = 0;
+  int angle_caps = 0;   // heading variance capped (sigma points within +-90 deg)
   static int total_repairs;
 
  private:

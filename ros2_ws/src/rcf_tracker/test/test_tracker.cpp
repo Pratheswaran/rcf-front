@@ -86,12 +86,12 @@ void checkFile(const std::string& path, bool required) {
         for (size_t i = 0; i < n; ++i) {
           const double d = std::fabs(tr.kf->x(static_cast<Eigen::Index>(i)) - e.x[i]);
           worst_x = std::max(worst_x, d);
-          EXPECT_LE(d, 1e-6 * std::max(1.0, std::fabs(e.x[i]))) << name << " id " << e.id << " x" << i;
+          EXPECT_LE(d, 1e-6 * std::max(1.0, std::fabs(e.x[i]))) << name << " frame " << f << " id " << e.id << " x" << i;
         }
         for (size_t i = 0; i < n * n; ++i) {
           const double d = std::fabs(tr.kf->P(static_cast<Eigen::Index>(i / n), static_cast<Eigen::Index>(i % n)) - e.P[i]);
           worst_p = std::max(worst_p, d);
-          EXPECT_LE(d, 1e-6 * std::max(1.0, std::fabs(e.P[i]))) << name << " id " << e.id << " P" << i;
+          EXPECT_LE(d, 1e-6 * std::max(1.0, std::fabs(e.P[i]))) << name << " frame " << f << " id " << e.id << " P" << i;
         }
         ++states;
       }

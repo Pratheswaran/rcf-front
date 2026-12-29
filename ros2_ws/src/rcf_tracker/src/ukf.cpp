@@ -27,16 +27,27 @@ Ukf::Ukf(const Eigen::VectorXd& x0, const Eigen::MatrixXd& P0, Fx fx, int angle_
 Eigen::MatrixXd Ukf::sigma() {
   const Eigen::Index n = x.size();
   Eigen::MatrixXd Ps = 0.5 * (P + P.transpose()) + 1e-9 * Eigen::MatrixXd::Identity(n, n);
-  Eigen::LLT<Eigen::MatrixXd> llt(c_ * Ps);
-  if (llt.info() != Eigen::Success) {
-    Eigen::SelfAdjointEigenSolver<Eigen::MatrixXd> es(Ps);
+  Eigen::SelfAdjointEigenSolver<Eigen::MatrixXd> es(Ps);
+  if (es.eigenvalues().minCoeff() < 1e-9) {
+    // indefinite after rounding: nearest PSD matrix; decided on eigenvalues like the Python reference,
+    // so both repair in the same frames (a "Cholesky failed" test differs between numpy and Eigen)
     const Eigen::VectorXd w = es.eigenvalues().cwiseMax(1e-9);
     Ps = es.eigenvectors() * w.asDiagonal() * es.eigenvectors().transpose();
     P = Ps;
     ++repairs;
     ++total_repairs;
-    llt.compute(c_ * Ps);
   }
+  if (angle_ >= 0) {   // heading sigma points within +-90 deg (see the Python reference, _cap_angle)
+    const double cap = (M_PI / 2) * (M_PI / 2) / c_;
+    if (Ps(angle_, angle_) > cap) {
+      const double f = std::sqrt(cap / Ps(angle_, angle_));
+      Ps.row(angle_) *= f;
+      Ps.col(angle_) *= f;
+      P = Ps;
+      ++angle_caps;
+    }
+  }
+  const Eigen::LLT<Eigen::MatrixXd> llt(c_ * Ps);
   const Eigen::MatrixXd L = llt.matrixL();
   Eigen::MatrixXd pts(2 * n + 1, n);
   pts.row(0) = x.transpose();
