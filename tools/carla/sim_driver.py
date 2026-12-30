@@ -28,7 +28,7 @@ import carla
 import numpy as np
 import rclpy
 from builtin_interfaces.msg import Time
-from geometry_msgs.msg import TransformStamped, TwistStamped
+from geometry_msgs.msg import Pose, PoseArray, TransformStamped, TwistStamped
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
 from sensor_msgs.msg import CameraInfo, Imu, JointState
 from tf2_msgs.msg import TFMessage
@@ -131,6 +131,9 @@ def main():
     ap.add_argument("--spawn-index", type=int, default=-1, help="-1 = straightest road ahead")
     ap.add_argument("--speed", type=float, default=15.0, help="target speed of the own controller (m/s)")
     ap.add_argument("--autopilot", action="store_true", help="use CARLA's traffic-manager autopilot instead")
+    ap.add_argument("--traffic", type=int, default=0, help="vehicles in the neighbouring same-direction lanes")
+    ap.add_argument("--traffic-speed", type=float, default=10.0, help="traffic target speed (m/s)")
+    ap.add_argument("--realtime", action="store_true", help="pace the simulation to wall-clock time")
     ap.add_argument("--duration", type=float, default=60.0, help="simulated seconds of driving")
     ap.add_argument("--dt", type=float, default=0.05)
     ap.add_argument("--out", default="outputs/carla/sim_driver.json")
@@ -144,6 +147,7 @@ def main():
     pub_s = node.create_publisher(JointState, "/vehicle/steering", qos)
     pub_i = node.create_publisher(Imu, "/vehicle/imu", qos)
     pub_t = node.create_publisher(TwistStamped, "/vehicle/twist", qos)
+    pub_gt = node.create_publisher(PoseArray, "/sim/gt_vehicles", qos)
     pub_tf = node.create_publisher(TFMessage, "/tf_static", QoSProfile(
         depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL, reliability=ReliabilityPolicy.RELIABLE))
     cam_stamps = []
@@ -231,6 +235,37 @@ def main():
         pub_tf.publish(TFMessage(transforms=[static_tf("cam_front", CAM_XYZ, quat(R_opt)),
                                              static_tf("radar_front", RADAR_XYZ, quat(R_rad))]))
 
+        traffic = []
+        if a.traffic > 0:
+            ego_wp = cmap.get_waypoint(ego.get_location(), project_to_road=True, lane_type=carla.LaneType.Driving)
+            lanes = [ln for ln in (ego_wp.get_left_lane(), ego_wp.get_right_lane())
+                     if ln is not None and ln.lane_type == carla.LaneType.Driving and ln.lane_id * ego_wp.lane_id > 0]
+            vbps = sorted((b for b in bl.filter('vehicle.*') if int(b.get_attribute('number_of_wheels')) == 4),
+                          key=lambda b: b.id)
+            for dist in np.arange(25.0, 25.0 + 30.0 * a.traffic, 30.0):
+                for lane in lanes:
+                    if len(traffic) >= a.traffic:
+                        break
+                    nxt = lane.next(float(dist))
+                    if not nxt:
+                        continue
+                    tsp = nxt[0].transform
+                    tsp.location.z += 0.5
+                    tbp = vbps[len(traffic) * 7 % len(vbps)]
+                    set_attrs(tbp, role_name='traffic')
+                    act = world.try_spawn_actor(tbp, tsp)
+                    if act is None:
+                        continue
+                    act.set_autopilot(True, tm.get_port())
+                    tm.auto_lane_change(act, False)
+                    try:
+                        tm.set_desired_speed(act, a.traffic_speed * 3.6)
+                    except AttributeError:
+                        pass
+                    traffic.append(act)
+            actors += traffic
+        rep['traffic'] = {'requested': a.traffic, 'spawned': len(traffic),
+                          'types': sorted({t.type_id for t in traffic})}
         steer_rate = math.radians(STEER_RATE_SW_DEG_S / STEERING_RATIO) * a.dt / max_steer  # per tick, normalised
         ctl = {"steer": 0.0, "integ": 0.0}
 
@@ -274,6 +309,10 @@ def main():
                 control(v_fwd)
             world.tick()
             t = world.get_snapshot().timestamp.elapsed_seconds
+            if a.realtime:
+                lag = (i + 1) * a.dt - (time.time() - t0)
+                if lag > 0:
+                    time.sleep(lag)
             snaps.append(t)
             st = ros_time(t)
             tr = ego.get_transform()
@@ -315,6 +354,16 @@ def main():
             tw.header.stamp, tw.header.frame_id = st, "base_link"
             tw.twist.linear.x, tw.twist.linear.y, tw.twist.angular.z = float(vr[0]), float(vr[1]), float(w[2])
             pub_t.publish(tw)
+            if traffic:
+                pa = PoseArray()
+                pa.header.stamp, pa.header.frame_id = st, 'base_link'
+                for act in traffic:
+                    c = act.get_transform().transform(act.bounding_box.location)
+                    q = to_ros(to_local(inv, vec(c)) - base)
+                    pose = Pose()
+                    pose.position.x, pose.position.y, pose.position.z = map(float, q)
+                    pa.poses.append(pose)
+                pub_gt.publish(pa)
             rclpy.spin_once(node, timeout_sec=0)
             speeds.append(vr[0]); yaw_rates.append(w[2]); steer_road.append(0.5 * (delta[0] + delta[1]))
             if time.time() - last >= 2.0:
