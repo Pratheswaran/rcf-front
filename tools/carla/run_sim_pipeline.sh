@@ -17,7 +17,7 @@ trap 'kill $GPU_LOG 2>/dev/null || true; docker logs carla > "$OUT/carla_server.
 
 docker run --rm --gpus all --net=host --ipc=host --user "$(id -u):$(id -g)" -e HOME=/tmp \
   -e PYTHONPATH=/workspace/perception -v "$PWD":/workspace -w /workspace \
-  -e DUR="${DUR:-60}" -e TRAFFIC="${TRAFFIC:-8}" \
+  -e DUR="${DUR:-60}" -e TRAFFIC="${TRAFFIC:-8}" -e TRAFFIC_SPEED="${TRAFFIC_SPEED:-10}" \
   -e ENGINE="${ENGINE:-checkpoints/engines/rcf_fusion_v0.2_fp16conv.plan}" rcf-front-dev:latest bash -c '
   source /opt/ros/humble/setup.bash
   source ros2_ws/install/setup.bash
@@ -36,7 +36,7 @@ docker run --rm --gpus all --net=host --ipc=host --user "$(id -u):$(id -g)" -e H
   python tools/carla/pipeline_check.py > $L/pipeline_check.log 2>&1 &
   P5=$!
   sleep 6
-  python tools/carla/sim_driver.py --duration "$DUR" --traffic "$TRAFFIC" --realtime \
+  python tools/carla/sim_driver.py --duration "$DUR" --traffic "$TRAFFIC" --traffic-speed "$TRAFFIC_SPEED" --realtime \
     --params-out $L/ego_motion_carla_check.yaml > $L/sim_driver.log 2>&1 || echo "DRIVER FAILED (see $L/sim_driver.log)"
   sleep 2
   kill -TERM $P5; wait $P5 || true

@@ -223,9 +223,18 @@ def main():
         radar = world.spawn_actor(rbp, carla_tf(RADAR_XYZ, RADAR_YAW_DEG), attach_to=ego)
         col = world.spawn_actor(bl.find("sensor.other.collision"), carla.Transform(), attach_to=ego)
         actors += [cam, radar, col]
-        col.listen(lambda e: collisions.append(
-            (e.timestamp, e.other_actor.type_id, math.sqrt(e.normal_impulse.x ** 2 + e.normal_impulse.y ** 2
-                                                           + e.normal_impulse.z ** 2))))
+        def on_collision(e):   # runs in a CARLA thread: never let an exception escape (it aborts the process)
+            try:
+                other = e.other_actor.type_id if e.other_actor is not None else 'unknown'
+            except RuntimeError:
+                other = 'destroyed actor'
+            try:
+                imp = math.sqrt(e.normal_impulse.x ** 2 + e.normal_impulse.y ** 2 + e.normal_impulse.z ** 2)
+                collisions.append((e.timestamp, other, imp))
+            except RuntimeError:
+                pass
+
+        col.listen(on_collision)
         cam.enable_for_ros()
         radar.enable_for_ros()
 
@@ -264,8 +273,10 @@ def main():
                         pass
                     traffic.append(act)
             actors += traffic
-        rep['traffic'] = {'requested': a.traffic, 'spawned': len(traffic),
-                          'types': sorted({t.type_id for t in traffic})}
+        rep['traffic'] = {'requested': a.traffic, 'spawned': len(traffic), 'speed_mps': a.traffic_speed,
+                          'types': sorted({t.type_id for t in traffic}),
+                          'half_length_m_median': round(float(np.median([t.bounding_box.extent.x for t in traffic])), 2)
+                          if traffic else None}
         steer_rate = math.radians(STEER_RATE_SW_DEG_S / STEERING_RATIO) * a.dt / max_steer  # per tick, normalised
         ctl = {"steer": 0.0, "integ": 0.0}
 
@@ -309,10 +320,6 @@ def main():
                 control(v_fwd)
             world.tick()
             t = world.get_snapshot().timestamp.elapsed_seconds
-            if a.realtime:
-                lag = (i + 1) * a.dt - (time.time() - t0)
-                if lag > 0:
-                    time.sleep(lag)
             snaps.append(t)
             st = ros_time(t)
             tr = ego.get_transform()
@@ -366,6 +373,10 @@ def main():
                 pub_gt.publish(pa)
             rclpy.spin_once(node, timeout_sec=0)
             speeds.append(vr[0]); yaw_rates.append(w[2]); steer_road.append(0.5 * (delta[0] + delta[1]))
+            if a.realtime:   # pace AFTER publishing, so the signals of a tick leave right after it
+                lag = (i + 1) * a.dt - (time.time() - t0)
+                if lag > 0:
+                    time.sleep(lag)
             if time.time() - last >= 2.0:
                 print(f"heartbeat tick {i} sim {t:.1f} s speed {vr[0]:.1f} m/s", flush=True)
                 last = time.time()
@@ -392,12 +403,29 @@ def main():
                 "offset_to_nearest_tick_s_median": round(statistics.median(offs), 6) if offs else None,
                 "offset_abs_max_s": round(max(abs(o) for o in offs), 6) if offs else None}})
     finally:
+        for act in actors:              # stop every sensor before anything is destroyed
+            if act.type_id.startswith("sensor.") and hasattr(act, "stop"):
+                try:
+                    act.stop()
+                except RuntimeError:
+                    pass
+        for act in actors:              # release traffic from the traffic manager before destroying it
+            if act.type_id.startswith("vehicle.") and act.attributes.get("role_name") == "traffic":
+                try:
+                    act.set_autopilot(False, tm.get_port())
+                except RuntimeError:
+                    pass
+        try:
+            world.tick()                # let the traffic manager drop them before they disappear
+        except RuntimeError:
+            pass
         tm.set_synchronous_mode(False)
         world.apply_settings(original)
         for act in reversed(actors):
-            if act.type_id.startswith("sensor.other.collision"):
-                act.stop()
-            act.destroy()
+            try:
+                act.destroy()
+            except RuntimeError:
+                pass
         node.destroy_node()
         rclpy.shutdown()
 
