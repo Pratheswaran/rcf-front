@@ -47,6 +47,8 @@ def main():
     ap.add_argument("--map", default="Town04")
     ap.add_argument("--duration", type=float, default=90.0, help="simulated seconds")
     ap.add_argument("--dt", type=float, default=0.05, help="fixed time step (s)")
+    ap.add_argument("--cam-width", type=int, default=1600)
+    ap.add_argument("--cam-height", type=int, default=900)
     ap.add_argument("--out", default="outputs/carla/ros2_smoke.json")
     a = ap.parse_args()
 
@@ -64,7 +66,8 @@ def main():
 
     bl = world.get_blueprint_library()
     actors = []
-    res = {"map": world.get_map().name, "dt": a.dt}
+    res = {"map": world.get_map().name, "dt": a.dt,
+           "camera": f"{a.cam_width}x{a.cam_height}"}
     try:
         vbp = bl.find("vehicle.lincoln.mkz_2020")
         set_attrs(vbp, role_name="hero", ros_name="ego")
@@ -72,7 +75,7 @@ def main():
         actors.append(ego)
 
         cbp = bl.find("sensor.camera.rgb")
-        set_attrs(cbp, image_size_x=1600, image_size_y=900, fov=64, sensor_tick=0.1,
+        set_attrs(cbp, image_size_x=a.cam_width, image_size_y=a.cam_height, fov=64, sensor_tick=0.1,
                   ros_name="front_camera", role_name="front_camera")
         cam = world.spawn_actor(cbp, carla.Transform(carla.Location(x=1.5, z=1.6)),
                                 attach_to=ego)

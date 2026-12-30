@@ -10,7 +10,7 @@ docker run -d --rm --name carla --gpus all --net=host --ipc=host \
   bash CarlaUE4.sh -RenderOffScreen -nosound -quality-level=Low --ros2 >/dev/null
 trap 'docker logs carla > "$OUT/carla_server.log" 2>&1 || true; docker stop carla >/dev/null 2>&1 || true' EXIT
 
-python3 tools/carla/ros2_smoke.py --duration "${DUR:-90}" > "$OUT/ros2_smoke_client.log" 2>&1 &
+python3 tools/carla/ros2_smoke.py --duration "${DUR:-90}" --cam-width "${CAM_W:-1600}" --cam-height "${CAM_H:-900}" > "$OUT/ros2_smoke_client.log" 2>&1 &
 CLIENT=$!
 echo "waiting for CARLA and the sensors ..."
 for _ in $(seq 120); do
