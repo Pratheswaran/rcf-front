@@ -2,6 +2,8 @@
 # Replay a recording through the whole C++ chain - ego_motion -> radar_preproc (camera reference) ->
 # fusion_trt -> tracker -> aeb_demo - and check the tracker and the AEB commands against the Python
 # references (run inside the dev container with --gpus all):   bash tools/replay/run_aeb_replay.sh [bag] [rate]
+# MONITOR=1 also runs safety_monitor_node, whose /safety/degraded the AEB node uses (REQ_SYS_015); extra
+# monitor parameters via MONITOR_ARGS (e.g. "-p camera_timeout_s:=0.9" for 2 Hz keyframe recordings).
 set -eo pipefail
 BAG=${1:-outputs/mcap/scene-0061}
 RATE=${2:-1.0}
@@ -23,6 +25,13 @@ ros2_ws/install/rcf_tracker/lib/rcf_tracker/tracker_node &
 TRACKER=$!
 ros2_ws/install/rcf_aeb_demo/lib/rcf_aeb_demo/aeb_node &
 AEB=$!
+MON=
+if [ "${MONITOR:-0}" = 1 ]; then
+  # shellcheck disable=SC2086
+  ros2_ws/install/rcf_safety_monitor/lib/rcf_safety_monitor/safety_monitor_node --ros-args \
+    --params-file ros2_ws/src/rcf_safety_monitor/config/thresholds.yaml ${MONITOR_ARGS:-} &
+  MON=$!
+fi
 set +e
 python tools/replay/check_tracker.py --out "$OUT/tracker_check.json" &
 CHECK_T=$!
@@ -36,13 +45,13 @@ wait $CHECK_T
 ST=$?
 wait $CHECK_A
 SA=$?
-for P in $AEB $TRACKER $FUSION $RADAR $EGO; do kill -TERM $P 2>/dev/null || true; done
+for P in $MON $AEB $TRACKER $FUSION $RADAR $EGO; do kill -TERM $P 2>/dev/null || true; done
 for _ in 1 2 3 4 5 6 7 8 9 10; do
   kill -0 $AEB 2>/dev/null || kill -0 $TRACKER 2>/dev/null || kill -0 $FUSION 2>/dev/null || \
     kill -0 $RADAR 2>/dev/null || kill -0 $EGO 2>/dev/null || break
   sleep 0.3
 done
-kill -9 $AEB $TRACKER $FUSION $RADAR $EGO 2>/dev/null || true
+kill -9 $MON $AEB $TRACKER $FUSION $RADAR $EGO 2>/dev/null || true
 echo "replay finished (tracker check $ST, aeb check $SA)"
 python tools/replay/plot_replay.py --check "$OUT/aeb_check.json" --name "$(basename "$BAG")" --bag "$BAG" || true
 [ $ST -eq 0 ] && [ $SA -eq 0 ]
