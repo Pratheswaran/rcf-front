@@ -1,0 +1,67 @@
+import math
+
+from rcf.aeb import (FCW, FULL_BRAKE, OFF, PARTIAL_BRAKE, STANDBY, Aeb, AebParams, Target, path_ttc,
+                     simulate_approach)
+
+
+def states(log):
+    seq = []
+    for _, s, _, _ in log:
+        if not seq or seq[-1] != s:
+            seq.append(s)
+    return seq
+
+
+def test_stationary_target_staged_braking_avoids_collision():
+    log, min_gap = simulate_approach(v0=13.9, gap0=50.0)          # 50 km/h towards a stopped car
+    seq = states(log)
+    assert seq[:4] == [STANDBY, FCW, PARTIAL_BRAKE, FULL_BRAKE]
+    assert min_gap > 0.0 and log[-1][3] <= 0.3
+    t_fcw = next(t for t, s, _, _ in log if s == FCW)
+    t_brake = next(t for t, s, _, _ in log if s == PARTIAL_BRAKE)
+    assert t_brake - t_fcw >= 0.8                                   # warning comes well before braking
+
+
+def test_degraded_mode_warns_but_never_brakes():
+    log, min_gap = simulate_approach(v0=13.9, gap0=50.0, degraded=True)
+    assert max(s for _, s, _, _ in log) == FCW
+    assert min_gap <= 0.0                                           # demo: without braking it collides
+
+
+def test_parked_car_on_curve_outside_path():
+    # ego on a left curve of radius 50 m (10 m/s, 0.2 rad/s); car parked straight ahead, 25 m
+    tg = Target(1, 25.0, 0.0, 0.0, 0.0, 4.5, 1.9, 0.99)
+    assert math.isinf(path_ttc(tg, 10.0, 0.2, AebParams())[0])                       # curved: outside the arc
+    assert path_ttc(tg, 10.0, 0.2, AebParams(curved_path=False))[0] < 2.6             # straight: false target
+    on_arc = Target(2, 25.0, 0.5 * 0.02 * 25.0 ** 2, 0.0, 0.0, 4.5, 1.9, 0.99)        # same car on the arc
+    assert path_ttc(on_arc, 10.0, 0.2, AebParams())[0] < math.inf
+
+
+def test_one_frame_ghost_is_filtered():
+    aeb = Aeb()
+    ghost = Target(5, 10.0, 0.0, 0.0, 0.0, 4.5, 1.9, 0.99)          # TTC ~0.3 s at 14 m/s
+    assert aeb.step(0.0, 14.0, 0.0, []).state == STANDBY
+    assert aeb.step(0.08, 14.0, 0.0, [ghost]).state == STANDBY      # requested, not yet confirmed
+    assert aeb.step(0.16, 14.0, 0.0, []).state == STANDBY           # gone: request cancelled
+    assert aeb.step(0.24, 14.0, 0.0, []).state == STANDBY
+
+
+def test_low_speed_off_and_low_existence_ignored():
+    aeb = Aeb()
+    close = Target(1, 6.0, 0.0, 0.0, 0.0, 4.5, 1.9, 0.99)
+    assert aeb.step(0.0, 2.0, 0.0, [close]).state == OFF
+    weak = Target(2, 10.0, 0.0, 0.0, 0.0, 4.5, 1.9, 0.3)
+    for k in range(5):
+        cmd = aeb.step(0.1 * (k + 1), 14.0, 0.0, [weak])
+    assert cmd.state == STANDBY and cmd.target_id == 0
+
+
+def test_release_after_threat_clears():
+    aeb = Aeb()
+    lead = Target(1, 30.0, 0.0, 3.0, 0.0, 4.5, 1.9, 0.99)            # 14 m/s vs 3 m/s: TTC ~2.2 s
+    for k in range(4):
+        cmd = aeb.step(0.08 * k, 14.0, 0.0, [lead])
+    assert cmd.state == FCW
+    gone = Target(1, 30.0, 0.0, 14.0, 0.0, 4.5, 1.9, 0.99)           # lead speeds up: no closing
+    seq = [aeb.step(0.32 + 0.08 * k, 14.0, 0.0, [gone]).state for k in range(6)]
+    assert seq[0] == FCW and seq[-1] == STANDBY                      # held for release_s, then released

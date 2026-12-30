@@ -59,10 +59,27 @@ times. Rates are those of the nuScenes recordings used for replay.
      - the same objects as boxes, for Foxglove
    * - ``/perception/tracks``
      - rcf_msgs/TrackedObjectArray
-     - tracker -> AEB demo (planned, Week 10)
+     - tracker -> AEB demo
      - per image
      - REQ_SYS_013: track ID, class, existence probability, state, covariances, time-to-collision
+       (straight corridor); confirmed tracks updated this frame (no coasting)
+   * - ``/tracker/ego_odometry``
+     - nav_msgs/Odometry
+     - tracker -> replay check (debug)
+     - per image
+     - dead-reckoned pose (odom frame) and ego twist used for that frame
+   * - ``/safety/degraded``
+     - std_msgs/Bool
+     - safety monitor (planned, Week 11) -> AEB demo
+     - on change
+     - true: new AEB escalations capped at FCW; absent = nominal
+   * - ``/aeb/command``
+     - rcf_msgs/AebCommand
+     - AEB demo -> (demo output)
+     - per image
+     - state OFF/STANDBY/FCW/PARTIAL_BRAKE/FULL_BRAKE, critical track, TTC along the curved ego path,
+       required and requested deceleration, ego twist used. Demonstration consumer, not a production AEB
 
-Latency budget (node processing, p99): ego_motion 2 ms, radar_preproc 5 ms, fusion_trt 30 ms, tracker 5 ms;
+Latency budget (node processing, p99): ego_motion 2 ms, radar_preproc 5 ms, fusion_trt 30 ms, tracker 5 ms, aeb_demo 1 ms;
 end to end <= 100 ms (REQ_SYS_001). Measured so far: ego_motion 0.5 ms max, radar_preproc 0.45 ms max per
-cloud, fusion_trt 27.9 ms p99 (Week 9 report).
+cloud, fusion_trt 27.9 ms p99 (Week 9 report), tracker step 0.72-0.96 ms p99 (Week 10 replay).
