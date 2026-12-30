@@ -4,9 +4,15 @@ The reference is the Python monitor (perception/rcf/monitor) on inputs it builds
 camera frame read from the recording, decoded with Pillow and resized to 800x448 with Image.BILINEAR (the
 image fusion_trt sees), plus the point count of the radar features the node was paired with. Checked per
 frame: the six camera metrics (relative error), camera_lost / radar_lost / reasons / frame mode, and the
-debounced active mode from the Python state machine run over the same frames in order. Also reported: how
-often the monitor left NOMINAL on this drive (false alarms if the drive is clean), why, the processing time,
-and a figure of the metrics against their thresholds.
+debounced active mode from the Python state machine, fed the frames and the node's watchdog steps in the
+order they arrived. Also reported: how often the monitor left NOMINAL, why, the processing time, and a
+figure of the metrics against their thresholds.
+
+With --fault <bag>.fault.json (a recording from inject_faults.py) it also measures, end to end on the
+replay clock: detection latency = first health message with an active mode other than NOMINAL minus the
+moment the first faulty sample was published (REQ_SYS_002: 300 ms), and recovery = first NOMINAL message
+after the last faulty sample. Bag stamps are mapped to arrival time with the median transport offset of the
+camera images, which the checker also receives.
 
 Example (inside the dev container, ROS sourced; normally started by run_monitor_replay.sh):
     python tools/replay/check_monitor.py --bag outputs/mcap/scene-0061
@@ -26,6 +32,7 @@ import rclpy
 from PIL import Image
 from rclpy.qos import QoSProfile
 from rosbags.highlevel import AnyReader
+from sensor_msgs.msg import CompressedImage
 
 from rcf_msgs.msg import SensorHealth
 
@@ -33,7 +40,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "perception"))
 from rcf.monitor import ModeStateMachine, assess, load_thresholds  # noqa: E402
 
 W, H = 800, 448
+REQ_LATENCY_MS = 300.0
 MODES = ("NOMINAL", "DEGRADED", "FALLBACK_RADAR", "FALLBACK_CAMERA", "UNAVAILABLE")
+COLORS = {"NOMINAL": "#3a9a5b", "DEGRADED": "#e3b23c", "FALLBACK_RADAR": "#d9822b",
+          "FALLBACK_CAMERA": "#8e5bb5", "UNAVAILABLE": "#c0392b"}
 REASONS = {1: "cam_featureless", 2: "cam_dark", 4: "cam_saturated", 8: "cam_blur"}
 METRICS = {"std": "cam_std", "mean": "cam_mean", "dark_frac": "cam_dark_frac",
            "saturated_frac": "cam_saturated_frac", "featureless_frac": "cam_featureless_frac",
@@ -59,7 +69,8 @@ def reference_image(jpeg: bytes) -> np.ndarray:
     return np.ascontiguousarray(np.asarray(img).transpose(2, 0, 1))
 
 
-def plot(rows, thr, path: Path, title: str) -> None:
+def plot(rows, bar, thr, path: Path, title: str, fault=None) -> None:
+    """rows: frames (t, metrics); bar: every health event (t, active mode); fault: (t_on, t_off, t_detect)."""
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -77,16 +88,20 @@ def plot(rows, thr, path: Path, title: str) -> None:
         a.set_ylabel(ylab, fontsize=9)
         a.legend(loc="upper right", fontsize=8, frameon=False)
         a.grid(alpha=0.25)
-    colors = {"NOMINAL": "#3a9a5b", "DEGRADED": "#e3b23c", "FALLBACK_RADAR": "#d9822b",
-              "FALLBACK_CAMERA": "#8e5bb5", "UNAVAILABLE": "#c0392b"}
-    dt = np.median(np.diff(t)) if len(t) > 1 else 0.1
-    for r in rows:
-        ax[3].axvspan(r["t"], r["t"] + dt, color=colors[r["node_mode"]], lw=0)
+    for (t_ev, mode), nxt in zip(bar, bar[1:] + [(bar[-1][0] + 0.083, None)]):
+        ax[3].axvspan(t_ev, nxt[0], color=COLORS[mode], lw=0)      # each event lasts until the next one
+    if fault:
+        for a in ax[:3]:
+            a.axvspan(fault[0], fault[1], color="#888", alpha=0.18, lw=0)
+        ax[3].axvspan(fault[0], fault[1], ymin=0.78, ymax=1.0, color="#333", lw=0)   # fault-on strip
+        if fault[2] is not None:
+            for a in ax:
+                a.axvline(fault[2], color="#c0392b", lw=1.2)
     ax[3].set_yticks([])
     ax[3].set_ylabel("Active mode", fontsize=9)
-    ax[3].set_xlabel("time in drive [s]")
-    handles = [plt.Rectangle((0, 0), 1, 1, color=c) for c in colors.values()]
-    ax[3].legend(handles, list(colors), ncol=5, fontsize=8, loc="upper center", bbox_to_anchor=(0.5, -0.6), frameon=False)
+    ax[3].set_xlabel("time in drive [s]" + ("   (grey / black strip: fault on, red line: detected)" if fault else ""))
+    handles = [plt.Rectangle((0, 0), 1, 1, color=c) for c in COLORS.values()]
+    ax[3].legend(handles, list(COLORS), ncol=5, fontsize=8, loc="upper center", bbox_to_anchor=(0.5, -0.6), frameon=False)
     fig.suptitle(title, fontsize=11)
     fig.tight_layout()
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -97,25 +112,30 @@ def plot(rows, thr, path: Path, title: str) -> None:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--bag", default="outputs/mcap/scene-0061")
+    ap.add_argument("--fault", default=None, help="<bag>.fault.json written by inject_faults.py")
     ap.add_argument("--tol", type=float, default=1e-9, help="relative tolerance on the camera metrics")
+    ap.add_argument("--startup", type=float, default=1.0, help="seconds after the first frame not counted as false alarms")
     ap.add_argument("--idle", type=float, default=5.0)
     ap.add_argument("--timeout", type=float, default=240.0)
     ap.add_argument("--out", default="outputs/replay/monitor_check.json")
     args = ap.parse_args()
     thr = load_thresholds()
+    fault = json.loads(Path(args.fault).read_text()) if args.fault else None
 
     rclpy.init()
     node = rclpy.create_node("check_monitor")
-    frames, watchdog, last = {}, [], [0.0]
+    events, offsets, last = [], [], [0.0]     # events: (arrival, msg) in arrival order
 
     def on_health(m):
+        events.append((time.monotonic(), m))
         if m.source == SensorHealth.SOURCE_FRAME:
-            frames[stamp_ns(m.header.stamp)] = m
             last[0] = time.monotonic()
-        else:
-            watchdog.append(time.monotonic())
+
+    def on_image(m):
+        offsets.append(time.monotonic() - stamp_ns(m.header.stamp) * 1e-9)
 
     node.create_subscription(SensorHealth, "/safety/health", on_health, QoSProfile(depth=200))
+    node.create_subscription(CompressedImage, "/camera/front/image/compressed", on_image, QoSProfile(depth=50))
     t_start = time.monotonic()
     while time.monotonic() - t_start < args.timeout:
         rclpy.spin_once(node, timeout_sec=0.1)
@@ -124,22 +144,31 @@ def main() -> None:
     node.destroy_node()
     rclpy.shutdown()
 
-    # watchdog steps after the last frame are the end of the recording; only those in between count
-    watchdog = [w for w in watchdog if w < last[0]]
+    events = [(a, m) for a, m in events if a <= last[0]]   # watchdog steps after the last frame = end of replay
+    frames = {stamp_ns(m.header.stamp): (a, m) for a, m in events if m.source == SensorHealth.SOURCE_FRAME}
+    n_watchdog = sum(m.source == SensorHealth.SOURCE_WATCHDOG for _, m in events)
+    off = float(np.median(offsets)) if offsets else 0.0          # arrival = stamp + off
     jpegs = load_jpegs(Path(args.bag))
-    stamps = sorted(frames)
     print(f"recorded: {len(frames)} health messages for {len(jpegs)} camera frames in the recording; "
-          f"{len(watchdog)} watchdog steps during the drive (camera gaps > camera_timeout_s)")
-    if not stamps:
+          f"{n_watchdog} watchdog steps during the drive")
+    if not frames:
         sys.exit("no health messages recorded")
     missing = sorted(set(jpegs) - set(frames))
+    t0 = min(frames)
+    drive_t = lambda arrival: arrival - off - t0 * 1e-9          # noqa: E731  arrival -> seconds into the drive
+
     sm = ModeStateMachine()
     worst = {k: 0.0 for k in METRICS}
     flag_fail = mode_fail = 0
-    first_fail, rows = None, []
-    t0 = stamps[0]
-    for s in stamps:
-        m = frames[s]
+    first_fail, rows, bar = None, [], []
+    for arrival, m in events:
+        if m.source == SensorHealth.SOURCE_WATCHDOG:               # no image, no features
+            ref = assess({"radar": np.zeros((0, 1))}, thr)
+            ref_mode = sm.step(ref)
+            mode_fail += MODES[m.mode] != ref_mode
+            bar.append((drive_t(arrival), MODES[m.mode]))
+            continue
+        s = stamp_ns(m.header.stamp)
         if s not in jpegs:
             sys.exit(f"health message for stamp {s} has no camera frame in the recording")
         ref = assess({"image": reference_image(jpegs[s]), "radar": np.zeros((m.radar_points, 1))}, thr)
@@ -159,6 +188,8 @@ def main() -> None:
         rows.append({"t": (s - t0) * 1e-9, "node": node_vals, "node_mode": MODES[m.mode],
                      "frame_mode": MODES[m.frame_mode], "reasons": node_reasons,
                      "radar_points": int(m.radar_points), "ms": float(m.processing_ms)})
+        bar.append((drive_t(arrival), MODES[m.mode]))
+    bar.sort()
 
     metric_ok = all(v <= args.tol for v in worst.values())
     active = Counter(r["node_mode"] for r in rows)
@@ -166,34 +197,64 @@ def main() -> None:
     reasons = Counter(x for r in rows for x in r["reasons"])
     ms = np.array([r["ms"] for r in rows])
     no_radar = sum(r["radar_points"] == 0 for r in rows)
+    t_on = (fault["first_affected_ns"] - t0) * 1e-9 if fault else float("inf")
+    false_alarms = sum(r["node_mode"] != "NOMINAL" for r in rows if args.startup <= r["t"] < t_on)
     print(f"camera metrics, worst relative error (tol {args.tol:g}): "
           + ", ".join(f"{k} {v:.2e}" for k, v in worst.items()))
     print(f"per-frame flags (camera_lost, radar_lost, reasons, frame mode): {len(rows) - flag_fail}/{len(rows)} identical")
-    print(f"active mode after debouncing: {len(rows) - mode_fail}/{len(rows)} identical")
+    print(f"active mode after debouncing (frames + watchdog steps): {len(events) - mode_fail}/{len(events)} identical")
     if first_fail:
         print(f"  first mismatch at stamp {first_fail[0]}: frame mode node {first_fail[1]} / python {first_fail[2]}, "
               f"active node {first_fail[3]} / python {first_fail[4]}, reasons node {first_fail[5]} / python {first_fail[6]}")
     if missing:
         print(f"camera frames without a health message: {len(missing)} (first {missing[0]})")
-    print(f"frames by active mode: " + ", ".join(f"{k} {active.get(k, 0)}" for k in MODES))
-    print(f"frames by single-frame mode: " + ", ".join(f"{k} {per_frame.get(k, 0)}" for k in MODES))
+    print("frames by active mode: " + ", ".join(f"{k} {active.get(k, 0)}" for k in MODES))
+    print("frames by single-frame mode: " + ", ".join(f"{k} {per_frame.get(k, 0)}" for k in MODES))
     print(f"degradation reasons (frames): {dict(reasons) or 'none'}; frames without radar features: {no_radar}")
+    print(f"false alarms (non-NOMINAL frames after the first {args.startup:g} s{', before the fault' if fault else ''}): {false_alarms}")
     print(f"processing per frame (decode + resize + checks): median {np.median(ms):.2f} ms, p99 {np.percentile(ms, 99):.2f} ms, "
           f"max {ms.max():.2f} ms")
+
+    result = {}
+    fault_box = None
+    if fault:
+        t_off = (fault["last_affected_ns"] - t0) * 1e-9
+        det = next(((t, mode) for t, mode in bar if t >= t_on - 1e-6 and mode != "NOMINAL"), None)
+        detected = det is not None and det[0] <= t_off + 1.0
+        latency = (det[0] - t_on) * 1e3 if detected else None
+        rec = next((t for t, mode in bar if t > t_off and mode == "NOMINAL"), None) if detected else None
+        recovery = (rec - t_off) * 1e3 if rec is not None else None
+        modes_in = Counter(mode for t, mode in bar if t_on <= t <= t_off)
+        result = {"fault": fault["fault"], "detected": bool(detected), "latency_ms": latency,
+                  "req_latency_ms": REQ_LATENCY_MS, "latency_met": bool(detected and latency <= REQ_LATENCY_MS),
+                  "detected_mode": det[1] if detected else None, "recovery_ms": recovery,
+                  "modes_during_fault": dict(modes_in), "fault_window_s": [t_on, t_off]}
+        fault_box = (t_on, t_off, det[0] if detected else None)
+        print(f"FAULT {fault['fault']}: " + (f"detected as {det[1]} after {latency:.0f} ms (requirement {REQ_LATENCY_MS:.0f} ms: "
+              f"{'met' if result['latency_met'] else 'NOT met'})" if detected else "NOT DETECTED")
+              + (f"; back to NOMINAL {recovery:.0f} ms after the last faulty sample" if recovery is not None else "; no recovery seen"))
+        print(f"  active modes while the fault was on: {dict(modes_in)}")
 
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     fig = out.with_suffix(".png")
-    plot(rows, thr, fig, f"Safety monitor on {Path(args.bag).name}: camera health vs calibrated thresholds")
-    status = metric_ok and flag_fail == 0 and mode_fail == 0 and not missing and not watchdog
+    name = Path(args.bag).name
+    title = f"Safety monitor on {name}: camera health vs calibrated thresholds"
+    if fault:
+        title = (f"Fault {fault['fault']} on {name}: " + (f"detected as {result['detected_mode']} after {result['latency_ms']:.0f} ms"
+                 if result["detected"] else "NOT detected"))
+    plot(rows, bar, thr, fig, title, fault_box)
+    equivalent = metric_ok and flag_fail == 0 and mode_fail == 0 and not missing
+    status = equivalent and (fault is not None or n_watchdog == 0)
     out.write_text(json.dumps({
-        "bag": args.bag, "frames": len(rows), "missing": len(missing), "watchdog_steps": len(watchdog),
+        "bag": args.bag, "frames": len(rows), "missing": len(missing), "watchdog_steps": n_watchdog,
         "worst_rel_error": worst, "tol": args.tol, "flag_mismatches": flag_fail, "mode_mismatches": mode_fail,
         "active_modes": dict(active), "frame_modes": dict(per_frame), "reasons": dict(reasons),
-        "frames_without_radar": no_radar, "ms_median": float(np.median(ms)), "ms_p99": float(np.percentile(ms, 99)),
-        "pass": bool(status), "series": rows}, indent=1))
+        "false_alarms": false_alarms, "frames_without_radar": no_radar,
+        "ms_median": float(np.median(ms)), "ms_p99": float(np.percentile(ms, 99)),
+        "equivalent": bool(equivalent), "pass": bool(status), "fault": result, "bar": bar, "series": rows}, indent=1))
     print(f"figure: {fig}")
-    print("PASS" if status else "FAIL")
+    print(("PASS" if status else "FAIL") + (" (C++ = Python; the requirement verdict is the FAULT line)" if fault else ""))
     sys.exit(0 if status else 1)
 
 

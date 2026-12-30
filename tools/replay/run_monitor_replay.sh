@@ -3,6 +3,7 @@
 # check every frame against the Python monitor (no GPU needed):
 #   bash tools/replay/run_monitor_replay.sh [bag] [rate]
 # Extra node parameters via MONITOR_ARGS, e.g. MONITOR_ARGS="-p camera_timeout_s:=0.75" for 2 Hz keyframe bags.
+# Fault-injection recordings: FAULT=<bag>.fault.json adds the detection latency / recovery measurement.
 set -eo pipefail
 BAG=${1:-outputs/mcap/scene-0061}
 RATE=${2:-1.0}
@@ -21,7 +22,7 @@ ros2_ws/install/rcf_safety_monitor/lib/rcf_safety_monitor/safety_monitor_node --
   --params-file ros2_ws/src/rcf_safety_monitor/config/thresholds.yaml ${MONITOR_ARGS} &
 MON=$!
 set +e
-python tools/replay/check_monitor.py --bag "$BAG" --out "$OUT" &
+python tools/replay/check_monitor.py --bag "$BAG" --out "$OUT" ${FAULT:+--fault "$FAULT"} &
 CHECK=$!
 sleep 2
 python tools/replay/replay_mcap.py --bag "$BAG" --rate "$RATE" \
