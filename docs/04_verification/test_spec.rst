@@ -128,3 +128,16 @@ Test Specification
    Result: 222 clouds, 72,106 points, selection and rcs / age / dyn_prop exact, position median 3.2 cm.
    Measured benefit (``tools/eval/radar_skew.py``): referencing radar to the scan time instead costs 1.96
    mAP points.
+
+.. test:: Tracked object list fields and C++ tracker equivalence
+   :id: TEST_SYS_013
+   :status: passed
+   :verifies: REQ_SYS_013
+
+   Replay scene-0061 through the whole C++ chain including ``tracker_node`` (``tools/replay/run_aeb_replay.sh``)
+   and compare ``/perception/tracks`` with the Python tracker run on the node's own inputs
+   (``tools/replay/check_tracker.py``). Every output must carry track ID, class, position, velocity,
+   covariances, existence probability and time-to-collision. Pass if IDs, classes and ages are identical in
+   every frame and the values agree within float32 tolerance. Result: 223 frames, 1,359 track outputs with
+   identical IDs; position 1.9e-6 m, covariances 1.5e-6 relative to the matrix scale. All 150 drives of the
+   Week 10 replay campaign also passed this check.

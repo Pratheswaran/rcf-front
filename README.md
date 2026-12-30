@@ -4,7 +4,7 @@
 
 [![docs](https://github.com/Pratheswaran/rcf-front/actions/workflows/docs.yml/badge.svg)](https://github.com/Pratheswaran/rcf-front/actions/workflows/docs.yml) [![cpp](https://github.com/Pratheswaran/rcf-front/actions/workflows/cpp.yml/badge.svg)](https://github.com/Pratheswaran/rcf-front/actions/workflows/cpp.yml) · **[Engineering docs](https://pratheswaran.github.io/rcf-front)** (requirements, ODD, ADRs, test spec, traceability, verification reports)
 
-> **Status (Dec 29, 2026):** perception model frozen (v0.2: degradation-aware fusion, safety monitor, calibrated uncertainty); **C++ / ROS 2 / TensorRT perception chain running on replayed real data** (Weeks 8-9). Next: tracker + AEB demo, C++ safety monitor, CARLA closed-loop tests. Target v1.0: April 2027.
+> **Status (Dec 29, 2026):** perception model frozen (v0.2); **whole C++ / ROS 2 chain running on replayed real data: ego motion -> radar -> TensorRT fusion -> tracker -> AEB demo** (Weeks 8-10), with a false-activation replay campaign on all 150 validation drives. Next: C++ safety monitor, CARLA closed-loop tests. Target v1.0: April 2027.
 
 ![Demo: nuScenes validation drive scene-0103](docs/assets/demo_scene-0103.gif)
 
@@ -20,6 +20,8 @@
 | **Deployment** | TensorRT mixed-FP16 engine, mAP loss vs FP32 | <= 1.0 pt (REQ_SYS_003) | **0.03 pt** (0.3760 vs 0.3762); deployed chain about 0.6 pt (estimated) |
 | **Inference** | TensorRT engine, batch 1, RTX 4060 Laptop | - | **3.5 ms** (PyTorch FP32 13.4 ms) |
 | **C++ perception chain** | image + radar -> detections, `fusion_trt` node on replay | 30 ms node budget | **24.1 ms median / 27.9 ms p99**; detections identical to Python (1,579/1,579) |
+| **Tracking** (held-out half of validation, 2 Hz) | false positives vs raw detections | fewer false alarms | **-45 %** (MOTA 0.367 vs MODA 0.363); C++ tracker = Python to 2.4e-12 |
+| **AEB demo, replay campaign** | warnings / brakings on 150 real drives without collisions (35 min above 10 km/h) | - | 3 / 2 with the campaign node; **1 / 1 after ignoring oncoming objects** (exploratory, see Week 10 report) |
 | Ego speed | wheel odometry vs reference | RMSE <= 0.1 m/s | 0.081 m/s (nuScenes-mini) |
 | Doppler compensation | stationary-target residual | <= 0.1 m/s | **0.087 m/s** (dataset's own: 0.183) |
 | Radar misalignment | injected offsets +/-3 deg | <= 0.3 deg in 30 s | converged in 0.1-8.3 s |
@@ -27,6 +29,8 @@
 Metrics are front-zone only and **not** comparable to the nuScenes leaderboard. Laptop GPU, not an automotive SoC. Details, limitations and the negative results are in the [verification reports](https://pratheswaran.github.io/rcf-front).
 
 ## Engineering highlights
+- **False-activation replay campaign:** the whole C++ chain (camera + radar -> TensorRT fusion -> tracker -> AEB demo) replayed on all 150 nuScenes validation drives, C++ = Python on every frame; every activation inspected with camera views and the AEB's target; two causes found (pedestrian position error; the curved path reaching oncoming cars); one fix **rejected with evidence** (lateral prediction), one adopted (ignore oncoming, within FMVSS 127 scope) and re-verified in C++
+- **Numerical defect found by scale:** the C++ tracker matched Python on 3 scenes but diverged on 1 track of 5,000 on 20; root cause heading sigma points wrapping at +-180 degrees (first hypothesis rejected), fixed in both languages
 - **Train/deploy skew audit:** every way the deployed pipeline could see different inputs than training was measured on the full validation set, with a control row that must reproduce training exactly. Found: a plain (non-antialiased) resize costs **pedestrian AP -1.3 pt**; radar referenced to the scan instead of the image costs **-1.96 mAP pt**; a dropped radar feature costs **VRU recall -1.4 pt**; and **the nuScenes keyframe radar is recorded ~36 ms *after* the camera image in 98 % of frames**, so training used radar from the future (causal selection: -0.5 pt). The unfixed radar node would have failed the accuracy requirement while the FP16 engine itself costs 0.03 pt.
 - **TensorRT 11 deployment:** strongly typed mixed precision (ModelOpt AutoCast); root-caused wrong FP16 outputs to index arithmetic in FP16 by bisection; engine accepted by mAP on the full validation set, not by output equality ([ADR-0012](docs/adr/0012-fp16-mixed-precision-deployment.md))
 - **Verified C++ ports:** every Python step has a C++ twin checked by golden files (synthetic in CI, real data locally): EKF 7e-11, radar features 8e-6, decoder 5e-7, image decode + resize **bit-identical to Pillow** on real images

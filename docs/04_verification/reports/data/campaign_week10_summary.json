@@ -1,0 +1,311 @@
+{
+  "scenes": 150,
+  "frames": 5869,
+  "camera_rate_hz_median": 2.0,
+  "driving_minutes": 48.80832805000003,
+  "active_minutes": 35.067487899999996,
+  "scenes_failing_cpp_python_checks": [],
+  "offline_rerun_vs_node_state_mismatches": 0,
+  "variants": {
+    "curved (campaign node)": {
+      "fcw": 3,
+      "brake": 2,
+      "events": [
+        {
+          "scene": "scene-0003",
+          "t": 16.0,
+          "kind": "FCW"
+        },
+        {
+          "scene": "scene-0003",
+          "t": 16.9,
+          "kind": "braking"
+        },
+        {
+          "scene": "scene-0106",
+          "t": 1.4,
+          "kind": "FCW"
+        },
+        {
+          "scene": "scene-1062",
+          "t": 13.8,
+          "kind": "FCW"
+        },
+        {
+          "scene": "scene-1062",
+          "t": 13.8,
+          "kind": "braking"
+        }
+      ],
+      "fcw_per_hour": 5.132959638092583,
+      "brake_per_hour": 3.4219730920617217
+    },
+    "straight path": {
+      "fcw": 9,
+      "brake": 6,
+      "events": [
+        {
+          "scene": "scene-0003",
+          "t": 16.0,
+          "kind": "FCW"
+        },
+        {
+          "scene": "scene-0003",
+          "t": 16.9,
+          "kind": "braking"
+        },
+        {
+          "scene": "scene-0093",
+          "t": 2.5,
+          "kind": "FCW"
+        },
+        {
+          "scene": "scene-0093",
+          "t": 2.5,
+          "kind": "braking"
+        },
+        {
+          "scene": "scene-0103",
+          "t": 2.0,
+          "kind": "FCW"
+        },
+        {
+          "scene": "scene-0103",
+          "t": 2.0,
+          "kind": "braking"
+        },
+        {
+          "scene": "scene-0221",
+          "t": 13.1,
+          "kind": "FCW"
+        },
+        {
+          "scene": "scene-0221",
+          "t": 13.1,
+          "kind": "braking"
+        },
+        {
+          "scene": "scene-0346",
+          "t": 15.4,
+          "kind": "FCW"
+        },
+        {
+          "scene": "scene-0557",
+          "t": 2.1,
+          "kind": "FCW"
+        },
+        {
+          "scene": "scene-0916",
+          "t": 6.9,
+          "kind": "FCW"
+        },
+        {
+          "scene": "scene-0916",
+          "t": 17.9,
+          "kind": "FCW"
+        },
+        {
+          "scene": "scene-0916",
+          "t": 17.9,
+          "kind": "braking"
+        },
+        {
+          "scene": "scene-0966",
+          "t": 0.9,
+          "kind": "FCW"
+        },
+        {
+          "scene": "scene-0966",
+          "t": 0.9,
+          "kind": "braking"
+        }
+      ],
+      "fcw_per_hour": 15.398878914277748,
+      "brake_per_hour": 10.265919276185166
+    },
+    "no confirmation timer": {
+      "fcw": 16,
+      "brake": 6,
+      "events": [
+        {
+          "scene": "scene-0003",
+          "t": 15.5,
+          "kind": "FCW"
+        },
+        {
+          "scene": "scene-0003",
+          "t": 16.4,
+          "kind": "braking"
+        },
+        {
+          "scene": "scene-0038",
+          "t": 1.0,
+          "kind": "FCW"
+        },
+        {
+          "scene": "scene-0099",
+          "t": 6.4,
+          "kind": "FCW"
+        },
+        {
+          "scene": "scene-0099",
+          "t": 6.4,
+          "kind": "braking"
+        },
+        {
+          "scene": "scene-0106",
+          "t": 1.0,
+          "kind": "FCW"
+        },
+        {
+          "scene": "scene-0109",
+          "t": 12.0,
+          "kind": "FCW"
+        },
+        {
+          "scene": "scene-0345",
+          "t": 12.0,
+          "kind": "FCW"
+        },
+        {
+          "scene": "scene-0524",
+          "t": 11.0,
+          "kind": "FCW"
+        },
+        {
+          "scene": "scene-0556",
+          "t": 6.9,
+          "kind": "FCW"
+        },
+        {
+          "scene": "scene-0557",
+          "t": 0.6,
+          "kind": "FCW"
+        },
+        {
+          "scene": "scene-0558",
+          "t": 8.3,
+          "kind": "FCW"
+        },
+        {
+          "scene": "scene-0629",
+          "t": 18.0,
+          "kind": "FCW"
+        },
+        {
+          "scene": "scene-0915",
+          "t": 2.0,
+          "kind": "FCW"
+        },
+        {
+          "scene": "scene-0915",
+          "t": 2.0,
+          "kind": "braking"
+        },
+        {
+          "scene": "scene-0917",
+          "t": 7.9,
+          "kind": "FCW"
+        },
+        {
+          "scene": "scene-0917",
+          "t": 7.9,
+          "kind": "braking"
+        },
+        {
+          "scene": "scene-0966",
+          "t": 1.4,
+          "kind": "FCW"
+        },
+        {
+          "scene": "scene-0966",
+          "t": 1.4,
+          "kind": "braking"
+        },
+        {
+          "scene": "scene-1062",
+          "t": 13.3,
+          "kind": "FCW"
+        },
+        {
+          "scene": "scene-1062",
+          "t": 13.3,
+          "kind": "braking"
+        },
+        {
+          "scene": "scene-1071",
+          "t": 3.6,
+          "kind": "FCW"
+        }
+      ],
+      "fcw_per_hour": 27.375784736493774,
+      "brake_per_hour": 10.265919276185166
+    },
+    "lateral prediction (offline)": {
+      "fcw": 5,
+      "brake": 3,
+      "events": [
+        {
+          "scene": "scene-0003",
+          "t": 16.0,
+          "kind": "FCW"
+        },
+        {
+          "scene": "scene-0003",
+          "t": 16.9,
+          "kind": "braking"
+        },
+        {
+          "scene": "scene-0278",
+          "t": 1.0,
+          "kind": "FCW"
+        },
+        {
+          "scene": "scene-0783",
+          "t": 14.4,
+          "kind": "FCW"
+        },
+        {
+          "scene": "scene-0966",
+          "t": 1.4,
+          "kind": "FCW"
+        },
+        {
+          "scene": "scene-0966",
+          "t": 1.4,
+          "kind": "braking"
+        },
+        {
+          "scene": "scene-1062",
+          "t": 13.3,
+          "kind": "FCW"
+        },
+        {
+          "scene": "scene-1062",
+          "t": 13.3,
+          "kind": "braking"
+        }
+      ],
+      "fcw_per_hour": 8.554932730154304,
+      "brake_per_hour": 5.132959638092583
+    },
+    "curved + ignore oncoming (new default)": {
+      "fcw": 1,
+      "brake": 1,
+      "events": [
+        {
+          "scene": "scene-0003",
+          "t": 16.0,
+          "kind": "FCW"
+        },
+        {
+          "scene": "scene-0003",
+          "t": 16.9,
+          "kind": "braking"
+        }
+      ],
+      "fcw_per_hour": 1.7109865460308609,
+      "brake_per_hour": 1.7109865460308609
+    }
+  }
+}
