@@ -28,3 +28,6 @@ ros2_ws/src/*/test/golden/*_nuscenes.txt
 
 # nuScenes-derived monitor golden images (licence)
 ros2_ws/src/rcf_safety_monitor/test/golden/monitor_real/
+
+# ROS 2 CLI logs created inside the container
+/log/

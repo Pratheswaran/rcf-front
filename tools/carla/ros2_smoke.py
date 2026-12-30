@@ -89,8 +89,13 @@ def main():
                                   attach_to=ego)
         actors.append(radar)
 
+        ibp = bl.find("sensor.other.imu")
+        set_attrs(ibp, ros_name="imu", role_name="imu")
+        imu = world.spawn_actor(ibp, carla.Transform(), attach_to=ego)
+        actors.append(imu)
         cam.enable_for_ros()
         radar.enable_for_ros()
+        imu.enable_for_ros()
         ego.set_autopilot(True, 8000)
         for _ in range(20):
             world.tick()
