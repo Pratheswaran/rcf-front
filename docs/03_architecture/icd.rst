@@ -26,12 +26,12 @@ times. Rates are those of the nuScenes recordings used for replay.
      - speed (m/s, linear.x) and yaw rate (rad/s, angular.z) with variances; 20 ms reorder delay
    * - ``/radar/front/points``
      - sensor_msgs/PointCloud2
-     - radar -> radar_preproc
+     - radar -> radar_preproc, safety_monitor (arrival only: stream watchdog)
      - 13 Hz
      - radar frame; fields x y z rcs vx_comp vy_comp dyn_prop (float32)
    * - ``/camera/front/image/compressed``, ``/camera/front/camera_info``
      - CompressedImage, CameraInfo
-     - camera -> radar_preproc (stamp), fusion_trt
+     - camera -> radar_preproc (stamp), fusion_trt, safety_monitor (image health, stream watchdog)
      - 12 Hz
      - original JPEG 1600x900; intrinsics of the original image
    * - ``/tf``, ``/tf_static``
@@ -41,7 +41,7 @@ times. Rates are those of the nuScenes recordings used for replay.
      - ``base_link -> radar_front``, ``base_link -> cam_front`` mountings
    * - ``/radar/front/features``
      - sensor_msgs/PointCloud2
-     - radar_preproc -> fusion_trt
+     - radar_preproc -> fusion_trt, safety_monitor (point count)
      - one per image
      - **model radar input**: ``base_link`` at the image time, stamped with the image time; fields x y z rcs vx
        vy age dyn_prop (float32), newest scans first; causal selection of up to 5 scans within 0.5 s
@@ -68,11 +68,23 @@ times. Rates are those of the nuScenes recordings used for replay.
      - tracker -> replay check (debug)
      - per image
      - dead-reckoned pose (odom frame) and ego twist used for that frame
+   * - ``/safety/health``
+     - rcf_msgs/SensorHealth
+     - safety monitor -> AEB demo, diagnostics, replay check
+     - per image, plus watchdog steps
+     - active and single-frame mode, camera / radar lost, reasons, six camera metrics, frame change, radar
+       point count, stream watchdog and frozen flags, processing time
    * - ``/safety/degraded``
      - std_msgs/Bool
-     - safety monitor (planned, Week 11) -> AEB demo
-     - on change
-     - true: new AEB escalations capped at FCW; absent = nominal
+     - safety monitor -> AEB demo
+     - with every health message
+     - true whenever the active mode is not NOMINAL: new AEB escalations capped at FCW (REQ_SYS_015);
+       absent = nominal
+   * - ``/diagnostics``
+     - diagnostic_msgs/DiagnosticArray
+     - safety monitor -> diagnostics tools
+     - with every health message
+     - OK (NOMINAL), WARN (DEGRADED / fallback), ERROR (UNAVAILABLE)
    * - ``/aeb/command``
      - rcf_msgs/AebCommand
      - AEB demo -> (demo output)
@@ -81,6 +93,7 @@ times. Rates are those of the nuScenes recordings used for replay.
        TTC along the curved ego path,
        required and requested deceleration, ego twist used. Demonstration consumer, not a production AEB
 
-Latency budget (node processing, p99): ego_motion 2 ms, radar_preproc 5 ms, fusion_trt 30 ms, tracker 5 ms, aeb_demo 1 ms;
+Latency budget (node processing, p99): ego_motion 2 ms, radar_preproc 5 ms, fusion_trt 30 ms, tracker 5 ms, aeb_demo 1 ms,
+safety_monitor 3 ms (planned budget; measured 22-24 ms, see the Week 11 report);
 end to end <= 100 ms (REQ_SYS_001). Measured so far: ego_motion 0.5 ms max, radar_preproc 0.45 ms max per
 cloud, fusion_trt 27.9 ms p99 (Week 9 report), tracker step 0.72-0.96 ms p99 (Week 10 replay).

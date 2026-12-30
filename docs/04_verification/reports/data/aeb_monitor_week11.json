@@ -1,0 +1,92 @@
+{
+ "window": {
+  "start_s": 14.5,
+  "duration_s": 5.0,
+  "t0_abs": 1533201470.41246,
+  "fcw_t_abs": 1533201486.91246,
+  "lead_s": 2.0
+ },
+ "rows": [
+  {
+   "case": "clean",
+   "monitor": "off",
+   "fcw": 1,
+   "brakes": 1,
+   "degraded_frames": 0,
+   "frames": 39,
+   "brakes_entered_degraded": 0,
+   "equivalent": true
+  },
+  {
+   "case": "clean",
+   "monitor": "on",
+   "fcw": 1,
+   "brakes": 1,
+   "degraded_frames": 0,
+   "frames": 39,
+   "brakes_entered_degraded": 0,
+   "equivalent": true
+  },
+  {
+   "case": "cam_glare",
+   "monitor": "off",
+   "fcw": 0,
+   "brakes": 1,
+   "degraded_frames": 0,
+   "frames": 39,
+   "brakes_entered_degraded": 0,
+   "equivalent": true
+  },
+  {
+   "case": "cam_glare",
+   "monitor": "on",
+   "fcw": 1,
+   "brakes": 0,
+   "degraded_frames": 10,
+   "frames": 39,
+   "brakes_entered_degraded": 0,
+   "equivalent": true
+  },
+  {
+   "case": "cam_blur",
+   "monitor": "off",
+   "fcw": 1,
+   "brakes": 1,
+   "degraded_frames": 0,
+   "frames": 39,
+   "brakes_entered_degraded": 0,
+   "equivalent": true
+  },
+  {
+   "case": "cam_blur",
+   "monitor": "on",
+   "fcw": 1,
+   "brakes": 0,
+   "degraded_frames": 10,
+   "frames": 39,
+   "brakes_entered_degraded": 0,
+   "equivalent": true
+  },
+  {
+   "case": "radar_loss",
+   "monitor": "off",
+   "fcw": 0,
+   "brakes": 1,
+   "degraded_frames": 0,
+   "frames": 39,
+   "brakes_entered_degraded": 0,
+   "equivalent": true
+  },
+  {
+   "case": "radar_loss",
+   "monitor": "on",
+   "fcw": 1,
+   "brakes": 0,
+   "degraded_frames": 10,
+   "frames": 39,
+   "brakes_entered_degraded": 0,
+   "equivalent": true
+  }
+ ],
+ "rule_ok": true
+}

@@ -1,0 +1,53 @@
+Release v0.3: C++ / ROS 2 chain on real data, tracker, AEB demo and safety monitor
+==================================================================================
+
+:Date: 2026-12-30
+:Scope: Weeks 8 to 11 of the plan (original target Mar 15, 2027): "feature complete" for replay
+:Frozen model: unchanged, ``rcf_fusion_v0.2`` (run D), deployed as a TensorRT mixed-FP16 engine
+
+Included
+--------
+* **C++ ports with golden-file equivalence** (synthetic in CI, real data locally): ego-motion EKF and radar
+  ego-velocity, radar accumulation and camera-referenced radar features, image decode + resize
+  (bit-identical to Pillow), detection decoder, tracker, AEB demo, safety monitor.
+* **ROS 2 chain on real-time replay:** ``ego_motion_node`` -> ``radar_preproc_node`` -> ``fusion_trt_node``
+  (TensorRT) -> ``tracker_node`` -> ``aeb_node``, with ``safety_monitor_node`` supervising the raw sensor
+  streams; every node checked against its Python reference on every frame.
+* **Deployment:** ONNX export, TensorRT 11.5 mixed-FP16 engine accepted by mAP on the full validation set
+  (ADR-0012); train/deploy skew audit of the image and radar inputs.
+* **Tracking and AEB demo:** UKF tracker, staged FCW / brake demonstration consumer, false-activation
+  replay campaign on all 150 validation drives.
+* **Safety monitor:** C++ node with per-frame camera checks, frozen-image check, camera and radar stream
+  watchdogs (ADR-0013), debounced modes, ``/safety/health``, ``/safety/degraded`` and ``/diagnostics``;
+  fault-injection campaign and the degraded-mode AEB study.
+* **Tools:** fault-injection recordings (``tools/replay/inject_faults.py``), replay checks and campaign
+  scripts, stream timing study, report fill script.
+
+Verification status
+-------------------
+Passed in this release: :need:`REQ_SYS_003`, :need:`REQ_SYS_006`, :need:`REQ_SYS_013`,
+:need:`REQ_SYS_015` (one drive, demonstration), :need:`REQ_SYS_017` (latency part now measured).
+Failed: :need:`REQ_SYS_002` (6 of 7 faults within 300 ms; partial lens blockage not detected),
+:need:`REQ_SYS_011` (5 of 12 uncertainty cells below 88 %). Still failed from v0.2: :need:`REQ_SYS_012`.
+Passed earlier: :need:`REQ_SYS_004`, :need:`REQ_SYS_005`, :need:`REQ_SYS_007`, :need:`REQ_SYS_008`,
+:need:`REQ_SYS_009`, :need:`REQ_SYS_010` (forward zone).
+Requirement changes: :need:`REQ_SYS_016` and :need:`REQ_SYS_017` stream-loss trigger 200 -> 250 ms after a
+measurement of real sensor gaps (ADR-0013).
+Reports: :doc:`../04_verification/reports/week8_cpp_ros2`, :doc:`../04_verification/reports/week9_deployment`,
+:doc:`../04_verification/reports/week10_tracking_aeb`, :doc:`../04_verification/reports/week11_safety_monitor`.
+
+Known limitations
+-----------------
+* Partial lens blockage is not detected (needs a check across frames).
+* Safety monitor processing 22-24 ms per frame against a 3 ms budget (second full-resolution decode).
+* The AEB is a demonstration consumer; its campaign and the degraded-mode study use 2 Hz camera recordings,
+  and the degraded-mode result rests on one drive.
+* Tracker tuned at 2 Hz, run at the 12 Hz camera rate; heading from box yaw and the Doppler update are open.
+* The single-sensor fallback models run in Python only (REQ_SYS_017 in C++ open).
+* End-to-end mAP of the deployed chain is estimated from measured parts (about -0.6 points), not measured
+  in one run.
+
+Next
+----
+Phase D: CARLA closed-loop tests with FMVSS 127-inspired scenarios, temporal blockage check, safety case and
+traceability completion, v1.0.

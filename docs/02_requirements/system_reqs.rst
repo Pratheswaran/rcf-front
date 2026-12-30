@@ -173,7 +173,7 @@ Health monitoring and degraded modes
 
    The system shall report the function as unavailable when ego speed exceeds
    70 km/h, when the ego-motion input is missing for more than 200 ms, or when both the camera and the
-   radar input are missing for more than 200 ms. Loss of only one of them is handled by
+   radar input are missing for more than 250 ms (ADR-0013). Loss of only one of them is handled by
    :need:`REQ_SYS_017`.
 
 .. req:: Single-sensor fallback on total sensor loss
@@ -183,6 +183,6 @@ Health monitoring and degraded modes
    :rationale: Fusion must never make the system worse than the sensor that still works (ADR-0011).
 
    When the camera or the radar input is lost (no frame, black or frozen frame, or no detections) for
-   more than 200 ms, the system shall switch to a perception path using only the remaining sensor,
+   more than 250 ms (about three nominal frame periods, ADR-0013), the system shall switch to a perception path using only the remaining sensor,
    whose mAP shall be no lower than that of the corresponding single-sensor baseline, and shall enter a
    degraded mode according to :need:`REQ_SYS_015`.

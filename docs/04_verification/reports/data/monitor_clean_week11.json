@@ -1,0 +1,35 @@
+{
+ "bag": "outputs/mcap/scene-0061",
+ "frames": 224,
+ "missing": 0,
+ "watchdog_steps": 0,
+ "worst_rel_error": {
+  "std": 3.8886305404067526e-14,
+  "mean": 3.702329040380005e-14,
+  "dark_frac": 0.0,
+  "saturated_frac": 0.0,
+  "featureless_frac": 0.0,
+  "sharpness": 1.4376910653105217e-13
+ },
+ "tol": 1e-09,
+ "flag_mismatches": 0,
+ "mode_mismatches": 0,
+ "active_modes": {
+  "NOMINAL": 219,
+  "FALLBACK_CAMERA": 5
+ },
+ "frame_modes": {
+  "FALLBACK_CAMERA": 2,
+  "NOMINAL": 222
+ },
+ "reasons": {},
+ "false_alarms": 0,
+ "frames_without_radar": 2,
+ "frozen_frames": 0,
+ "camera_watchdog_steps": 0,
+ "ms_median": 22.027711868286133,
+ "ms_p99": 26.696329956054687,
+ "equivalent": true,
+ "pass": true,
+ "fault": {}
+}

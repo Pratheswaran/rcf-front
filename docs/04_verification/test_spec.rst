@@ -82,15 +82,18 @@ Test Specification
 
 .. test:: Single-sensor fallback after total sensor loss
    :id: TEST_SYS_017
-   :status: passed (mAP criteria; 200 ms detection latency pending replay)
+   :status: passed (mAP criteria; fallback entered 142-215 ms after the loss on fault-injected replays)
    :verifies: REQ_SYS_017
 
    Inject total camera loss and total radar loss (TC-CAM-06, TC-RAD-02) in the robustness matrix with
-   the safety monitor and fallback switch active. Pass if the monitor detects the loss within 200 ms,
-   the fallback mAP is no lower than the single-sensor baseline (radar-only 0.112, camera-only 0.176 on
-   the 602-frame subset), and the degraded mode is published.
+   the safety monitor and fallback switch active. Pass if the fallback mAP is no lower than the
+   single-sensor baseline (radar-only 0.112, camera-only 0.176 on the 602-frame subset), and if the C++
+   monitor enters the fallback for a loss longer than 250 ms (ADR-0013) and publishes the degraded mode.
    Result: camera lost 0.112, radar lost 0.176, 0 % false fallbacks on clean frames
-   (``--supervised``). Latency: debounce logic unit-tested; end-to-end timing in the 10 Hz replay.
+   (``--supervised``). Fault-injected replays of scene-0061 through the C++ ``safety_monitor_node``
+   (``tools/replay/run_fault_campaign.sh``): black frames FALLBACK_RADAR after 142 ms, frozen image 143 ms,
+   camera stream stop 215 ms, radar stream stop FALLBACK_CAMERA after 177 ms; C++ = Python on every frame.
+   The trigger changed from 200 to 250 ms after a measurement of real sensor gaps (ADR-0013).
 
 .. test:: Calibrated position uncertainty coverage
    :id: TEST_SYS_011
@@ -141,3 +144,33 @@ Test Specification
    every frame and the values agree within float32 tolerance. Result: 223 frames, 1,359 track outputs with
    identical IDs; position 1.9e-6 m, covariances 1.5e-6 relative to the matrix scale. All 150 drives of the
    Week 10 replay campaign also passed this check.
+
+.. test:: Degradation reported within 300 ms (fault-injected replay)
+   :id: TEST_SYS_002
+   :status: failed (6 of 7 fault cases within 300 ms; a 50 % lens blockage is not detected)
+   :verifies: REQ_SYS_002
+
+   Write copies of scene-0061 with one fault switched on for 3 s (``tools/replay/inject_faults.py``:
+   black frames, 50 % blockage, heavy blur, low-sun glare, camera stream stop, frozen image, radar stream
+   stop), replay each through ego_motion_node, radar_preproc_node and the C++ ``safety_monitor_node``
+   (``tools/replay/run_fault_campaign.sh``), and measure the time from the first faulty sample to the
+   first health message with a mode other than NOMINAL. Pass if every fault is reported within 300 ms, the
+   clean drive raises no alarm, and the node equals the Python reference on every frame.
+   Result: black 142 ms, blur 42 ms, glare 43 ms, camera stream stop 215 ms, frozen image 143 ms, radar
+   stream stop 177 ms; **50 % blockage not detected** (needs a check across frames); clean drive 0 false
+   alarms; C++ = Python 7 of 7. The first campaign met 3 of 7; the fixes and the evidence behind their
+   thresholds are in the Week 11 report and ADR-0013.
+
+.. test:: Degraded mode limits the AEB demo to warnings
+   :id: TEST_SYS_015
+   :status: passed (one drive, three faults; demonstration)
+   :verifies: REQ_SYS_015
+
+   Replay scene-0003 (the campaign drive with a warning and a braking) through the whole C++ chain with
+   the safety monitor off and on, without a fault and with low-sun glare, heavy blur and a radar stream
+   stop switched on 2 s before the first warning (``tools/replay/run_aeb_monitor_study.sh``). Pass if,
+   with the monitor on, no braking stage is entered while the degraded flag is set, the monitor changes
+   nothing on the clean drive, and the C++ AEB equals the Python reference given the flag it used.
+   Result: clean drive 1 warning / 1 braking with the monitor off and on; with the monitor off, 2 of the 3
+   faults made the AEB brake without a prior warning; with the monitor on, all three gave 1 warning and
+   0 brakings; rule held and C++ = Python in 8 of 8 runs.

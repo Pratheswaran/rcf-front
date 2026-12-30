@@ -1,0 +1,72 @@
+[
+ {
+  "case": "cam_black",
+  "detected": true,
+  "mode": "FALLBACK_RADAR",
+  "latency_ms": 142.4593448638909,
+  "latency_met": true,
+  "recovery_ms": 442.4443244934082,
+  "false_alarms": 0,
+  "equivalent": true
+ },
+ {
+  "case": "cam_blockage",
+  "detected": false,
+  "mode": null,
+  "latency_ms": null,
+  "latency_met": false,
+  "recovery_ms": null,
+  "false_alarms": 0,
+  "equivalent": true
+ },
+ {
+  "case": "cam_blur",
+  "detected": true,
+  "mode": "DEGRADED",
+  "latency_ms": 42.29898452758718,
+  "latency_met": true,
+  "recovery_ms": 97.90444374084473,
+  "false_alarms": 0,
+  "equivalent": true
+ },
+ {
+  "case": "cam_glare",
+  "detected": true,
+  "mode": "DEGRADED",
+  "latency_ms": 43.10579299926687,
+  "latency_met": true,
+  "recovery_ms": 98.07324409484863,
+  "false_alarms": 0,
+  "equivalent": true
+ },
+ {
+  "case": "cam_dropout",
+  "detected": true,
+  "mode": "FALLBACK_RADAR",
+  "latency_ms": 215.03396034240652,
+  "latency_met": true,
+  "recovery_ms": 444.3082809448242,
+  "false_alarms": 0,
+  "equivalent": true
+ },
+ {
+  "case": "cam_frozen",
+  "detected": true,
+  "mode": "FALLBACK_RADAR",
+  "latency_ms": 142.71469116210866,
+  "latency_met": true,
+  "recovery_ms": 443.7251091003418,
+  "false_alarms": 0,
+  "equivalent": true
+ },
+ {
+  "case": "radar_loss",
+  "detected": true,
+  "mode": "FALLBACK_CAMERA",
+  "latency_ms": 176.50447119140546,
+  "latency_met": true,
+  "recovery_ms": 593.1206665344231,
+  "false_alarms": 0,
+  "equivalent": true
+ }
+]
