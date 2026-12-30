@@ -2,9 +2,14 @@
 
 Uses the full-rate sensor streams (camera ~12 Hz, radar ~13 Hz), not only the 2 Hz keyframes,
 so the recording plays back like the real car's data. Open the result in Foxglove.
+For trainval only camera keyframes were downloaded (stream-and-prune, Week 4): --camera-keyframes-only
+exports the 2 Hz camera keyframes with the full-rate radar and CAN streams. Several scenes, or a whole
+official split, can be exported in one process (the dataset index loads once).
 
 Example (inside the dev container):
     python tools/data/scene_to_mcap.py --version v1.0-mini --scene scene-0061
+    python tools/data/scene_to_mcap.py --version v1.0-trainval --split val --camera-keyframes-only \
+        --require-can --out outputs/mcap_campaign
 """
 from __future__ import annotations
 
@@ -49,12 +54,14 @@ def tf_for(nusc: NuScenes, sd: dict):
     ])
 
 
-def collect(nusc: NuScenes, can: NuScenesCanBus | None, scene: dict, root: Path):
+def collect(nusc: NuScenes, can: NuScenesCanBus | None, scene: dict, root: Path, camera_keyframes_only=False):
     """Return a list of (timestamp_us, topic, message), not yet sorted."""
     out = []
     first = scene["first_sample_token"]
 
     for sd in sensor_chain(nusc, first, CAMERA):
+        if camera_keyframes_only and not sd["is_key_frame"]:
+            continue
         t = sd["timestamp"]
         cal = nusc.get("calibrated_sensor", sd["calibrated_sensor_token"])
         jpeg = (root / sd["filename"]).read_bytes()  # original JPEG, no re-encoding
@@ -96,33 +103,18 @@ def collect(nusc: NuScenes, can: NuScenesCanBus | None, scene: dict, root: Path)
     return out
 
 
-def main() -> None:
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--root", default="/datasets/nuscenes")
-    ap.add_argument("--version", default="v1.0-mini")
-    ap.add_argument("--scene", default="scene-0061")
-    ap.add_argument("--out", default="outputs/mcap")
-    args = ap.parse_args()
-
-    root = Path(args.root)
-    nusc = NuScenes(version=args.version, dataroot=str(root), verbose=False)
-    scene = next((s for s in nusc.scene if s["name"] == args.scene), None)
-    if scene is None:
-        raise SystemExit(f"Unknown scene {args.scene}. Available: {[s['name'] for s in nusc.scene]}")
-
-    try:
-        can = NuScenesCanBus(dataroot=str(root))
-        if scene["name"] in [f"scene-{i:04d}" for i in can.can_blacklist]:
-            print(f"Note: {scene['name']} has no usable CAN data (nuScenes blacklist); skipping CAN topics.")
-            can = None
-    except Exception as exc:  # CAN expansion not installed
-        print(f"Note: CAN bus data not available ({exc}); skipping CAN topics.")
+def export(nusc, can_api, scene, root: Path, out_dir: Path, camera_keyframes_only: bool, require_can: bool):
+    can = can_api
+    if can is not None and scene["name"] in [f"scene-{i:04d}" for i in can.can_blacklist]:
+        print(f"Note: {scene['name']} has no usable CAN data (nuScenes blacklist); skipping CAN topics.")
         can = None
-
-    records = collect(nusc, can, scene, root)
+    if can is None and require_can:
+        print(f"SKIP {scene['name']}: no CAN data (the C++ chain needs wheel speeds)")
+        return False
+    records = collect(nusc, can, scene, root, camera_keyframes_only)
     records.sort(key=lambda r: r[0])
 
-    bag_dir = Path(args.out) / args.scene
+    bag_dir = out_dir / scene["name"]
     if bag_dir.exists():
         shutil.rmtree(bag_dir)  # rosbags refuses to overwrite
     bag_dir.parent.mkdir(parents=True, exist_ok=True)
@@ -141,6 +133,46 @@ def main() -> None:
     print(f"\nWrote {bag_dir}  ({duration:.1f} s of driving, {size_mb:.0f} MB)")
     for topic in sorted(counts):
         print(f"  {topic:<34}{counts[topic]:>6} msgs  ~{counts[topic] / duration:5.1f} Hz")
+    return True
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--root", default="/datasets/nuscenes")
+    ap.add_argument("--version", default="v1.0-mini")
+    ap.add_argument("--scene", nargs="+", default=None, help="scene name(s); default scene-0061")
+    ap.add_argument("--split", default=None, help="official split, e.g. val or mini_val (instead of --scene)")
+    ap.add_argument("--camera-keyframes-only", action="store_true")
+    ap.add_argument("--require-can", action="store_true", help="skip scenes without CAN data")
+    ap.add_argument("--out", default="outputs/mcap")
+    args = ap.parse_args()
+
+    root = Path(args.root)
+    nusc = NuScenes(version=args.version, dataroot=str(root), verbose=False)
+    by_name = {s["name"]: s for s in nusc.scene}
+    if args.split:
+        from nuscenes.utils.splits import create_splits_scenes
+        names = [n for n in create_splits_scenes()[args.split] if n in by_name]
+    else:
+        names = args.scene or ["scene-0061"]
+    unknown = [n for n in names if n not in by_name]
+    if unknown:
+        raise SystemExit(f"Unknown scene(s) {unknown}. Available: {sorted(by_name)}")
+
+    try:
+        can = NuScenesCanBus(dataroot=str(root))
+    except Exception as exc:  # CAN expansion not installed
+        print(f"Note: CAN bus data not available ({exc}); skipping CAN topics.")
+        can = None
+
+    done, skipped = 0, []
+    for name in names:
+        if export(nusc, can, by_name[name], root, Path(args.out), args.camera_keyframes_only, args.require_can):
+            done += 1
+        else:
+            skipped.append(name)
+    if len(names) > 1:
+        print(f"\nexported {done} of {len(names)} scenes; skipped (no CAN) {len(skipped)}: {' '.join(skipped)}")
 
 
 if __name__ == "__main__":

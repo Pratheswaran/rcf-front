@@ -6,6 +6,7 @@ set -eo pipefail
 BAG=${1:-outputs/mcap/scene-0061}
 RATE=${2:-1.0}
 ENGINE=${ENGINE:-checkpoints/engines/rcf_fusion_v0.2_fp16conv.plan}
+OUT=${OUT:-outputs/replay}                 # result directory (one per scene in a campaign)
 export ROS_LOCALHOST_ONLY=1
 export ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-42}
 source /opt/ros/humble/setup.bash
@@ -23,9 +24,9 @@ TRACKER=$!
 ros2_ws/install/rcf_aeb_demo/lib/rcf_aeb_demo/aeb_node &
 AEB=$!
 set +e
-python tools/replay/check_tracker.py &
+python tools/replay/check_tracker.py --out "$OUT/tracker_check.json" &
 CHECK_T=$!
-python tools/replay/check_aeb.py &
+python tools/replay/check_aeb.py --out "$OUT/aeb_check.json" &
 CHECK_A=$!
 sleep 4                                      # engine deserialization
 python tools/replay/replay_mcap.py --bag "$BAG" --rate "$RATE" \
@@ -43,5 +44,5 @@ for _ in 1 2 3 4 5 6 7 8 9 10; do
 done
 kill -9 $AEB $TRACKER $FUSION $RADAR $EGO 2>/dev/null || true
 echo "replay finished (tracker check $ST, aeb check $SA)"
-python tools/replay/plot_replay.py --check outputs/replay/aeb_check.json --name "$(basename "$BAG")" || true
+python tools/replay/plot_replay.py --check "$OUT/aeb_check.json" --name "$(basename "$BAG")" --bag "$BAG" || true
 [ $ST -eq 0 ] && [ $SA -eq 0 ]

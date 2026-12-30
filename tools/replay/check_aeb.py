@@ -93,9 +93,12 @@ def main() -> None:
         if e.state >= PARTIAL_BRAKE and prev < PARTIAL_BRAKE:
             brake_events += 1
         prev = e.state
-        series.append({"t": (s - stamps[0]) * 1e-9, "ego_speed": float(c.ego_speed), "state": e.state,
+        series.append({"t": (s - stamps[0]) * 1e-9, "t_abs": s * 1e-9, "ego_speed": float(c.ego_speed),
+                       "ego_yaw_rate": float(c.ego_yaw_rate), "degraded": bool(c.degraded), "state": e.state,
                        "ttc": None if math.isinf(e.ttc) else e.ttc, "required_decel": e.required_decel,
-                       "target": e.target_id, "tracks": len(trks[s].objects)})
+                       "target": e.target_id, "tracks": len(trks[s].objects),
+                       # the AEB inputs, so variants (path model, thresholds) can be re-run offline
+                       "objs": [[t.track_id, t.x, t.y, t.vx, t.vy, t.length, t.width, t.existence] for t in targets]})
         if e.state >= 1:
             min_ttc = min(min_ttc, e.ttc)
         if e.target_id:
