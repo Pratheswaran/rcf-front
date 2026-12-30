@@ -10,3 +10,8 @@ safety_monitor:
     cam_saturated_frac: 0.09726584821428534
     cam_sharpness: 142.87882583618165
     radar_lost_points: 0
+    # stream watchdogs + frozen image (tools/eval/stream_timing_study.py): 3 nominal periods; longest normal
+    # gaps 0.30 s camera (2 of 197,465 above 0.25 s), 0.23 s radar; smallest real frame change 0.61
+    camera_timeout_s: 0.25
+    radar_timeout_s: 0.25
+    cam_frozen_change: 0.2

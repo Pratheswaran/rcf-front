@@ -17,6 +17,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "perception/rcf/monitor/thresholds.json"
 OUT = ROOT / "ros2_ws/src/rcf_safety_monitor/config/thresholds.yaml"
+WATCHDOG = {"camera_timeout_s": 0.25, "radar_timeout_s": 0.25, "cam_frozen_change": 0.2}
 KEYS = ("cam_lost_std", "cam_featureless_frac", "cam_tile_std", "cam_dark_frac", "cam_saturated_frac", "cam_sharpness")
 
 
@@ -29,6 +30,13 @@ def main() -> None:
              "safety_monitor:", "  ros__parameters:", f"    thresholds_source_sha256: \"{sha}\""]
     lines += [f"    {k}: {float(d[k])!r}" for k in KEYS]
     lines.append(f"    radar_lost_points: {int(d['radar_lost_points'])}")
+    # Not calibrated per frame: chosen from tools/eval/stream_timing_study.py (nuScenes trainval metadata + mini
+    # sweeps, Step 66). Kept out of thresholds.json, which the frozen v0.2 model manifest hashes.
+    lines += ["    # stream watchdogs + frozen image (tools/eval/stream_timing_study.py): 3 nominal periods; longest normal",
+              "    # gaps 0.30 s camera (2 of 197,465 above 0.25 s), 0.23 s radar; smallest real frame change 0.61",
+              f"    camera_timeout_s: {WATCHDOG['camera_timeout_s']!r}",
+              f"    radar_timeout_s: {WATCHDOG['radar_timeout_s']!r}",
+              f"    cam_frozen_change: {WATCHDOG['cam_frozen_change']!r}"]
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text("\n".join(lines) + "\n")
     print(f"wrote {OUT.relative_to(ROOT)}")

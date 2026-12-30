@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdint>
 #include <fstream>
+#include <limits>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -163,4 +164,34 @@ TEST(Monitor, DebounceAndRecovery) {
   for (int i = 0; i < 4; ++i) EXPECT_EQ(sm.step(false, false, NOMINAL), FALLBACK_RADAR);   // held
   EXPECT_EQ(sm.step(false, false, NOMINAL), NOMINAL);                 // 5th healthy frame: recovered
   EXPECT_EQ(sm.step(false, false, DEGRADED), DEGRADED);               // partial degradation passes at once
+}
+
+TEST(Monitor, FrameChangeMatchesPythonAndFlagsFrozen) {
+  // expected values from rcf.monitor.FrameChange on the same patterns (exact integer arithmetic both sides)
+  FrameChange fc;
+  const int seq[] = {0, 2, 1, 9, 9};
+  const double expected[] = {std::numeric_limits<double>::infinity(), 51.28346726190476, 99.99799107142857,
+                             113.1175548735119, 0.0};
+  for (int i = 0; i < 5; ++i) {
+    const auto img = makePattern(seq[i]);
+    EXPECT_EQ(fc.update(img.data(), W, H), expected[i]) << "step " << i;
+  }
+  fc.reset();
+  EXPECT_TRUE(std::isinf(fc.update(makePattern(1).data(), W, H)));
+  const auto img = makePattern(0);
+  const Assessment a = assess(img.data(), W, H, 50, Thresholds{}, /*frozen=*/true);
+  EXPECT_TRUE(a.camera_lost);
+  EXPECT_EQ(a.mode, FALLBACK_RADAR);
+  EXPECT_EQ(a.reasons, 0);
+}
+
+TEST(Monitor, StreamWatchdogEntersFallbackAtOnce) {
+  ModeStateMachine sm(2, 3);
+  EXPECT_EQ(sm.step(false, false, NOMINAL), NOMINAL);
+  EXPECT_EQ(sm.step(true, false, FALLBACK_RADAR, /*camera_stream_lost=*/true), FALLBACK_RADAR);   // one step
+  for (int i = 0; i < 2; ++i) EXPECT_EQ(sm.step(false, false, NOMINAL), FALLBACK_RADAR);
+  EXPECT_EQ(sm.step(false, false, NOMINAL), NOMINAL);
+  EXPECT_EQ(sm.step(false, false, NOMINAL, false, /*radar_stream_lost=*/true), FALLBACK_CAMERA);
+  const auto img = makePattern(0);
+  EXPECT_TRUE(assess(img.data(), W, H, 50, Thresholds{}, false, /*radar_stream_lost=*/true).radar_lost);
 }

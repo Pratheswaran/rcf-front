@@ -15,6 +15,6 @@ for F in $CASES; do
   [ -f "$FB.fault.json" ] || python tools/replay/inject_faults.py --bag "$BAG" --fault "$F" --out "$FB" || exit 1
   echo "=== $F"
   FAULT="$FB.fault.json" OUT="$OUTDIR/${NAME}_${F}.json" bash tools/replay/run_monitor_replay.sh "$FB" 2>&1 \
-    | grep -E "^(recorded|camera metrics|per-frame|active mode|false alarms|FAULT|  active modes|PASS|FAIL)" 
+    | grep -E "^(recorded|camera metrics|per-step|active mode|false alarms|FAULT|  active modes|PASS|FAIL)" 
 done
 python tools/replay/fault_campaign_summary.py --dir "$OUTDIR" --name "$NAME"

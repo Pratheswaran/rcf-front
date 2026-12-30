@@ -28,5 +28,9 @@ float64 cam_dark_frac
 float64 cam_saturated_frac
 float64 cam_featureless_frac
 float64 cam_sharpness              # Laplacian variance on the block grid
-int32 radar_points                 # points in the camera-referenced radar features
+int32 radar_points                 # points in the camera-referenced radar features (-1 in watchdog messages)
+bool camera_stream_lost            # camera watchdog: no frame for camera_timeout_s (fallback entered at once)
+bool radar_stream_lost             # radar watchdog: no raw scan for radar_timeout_s (fallback entered at once)
+bool camera_frozen                 # image did not change against the previous frame (counts as camera lost)
+float64 cam_change                 # mean |change| of block grey vs previous frame [grey levels]; inf if none
 float32 processing_ms

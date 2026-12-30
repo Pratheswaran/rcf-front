@@ -55,3 +55,28 @@ def test_thresholds_load_from_file(tmp_path):
     f.write_text(json.dumps({"source": "x", "cam_sharpness": 42.0}))
     t = load_thresholds(f)
     assert t.cam_sharpness == 42.0 and t.cam_dark_frac == Thresholds().cam_dark_frac
+
+
+def test_frame_change_detects_frozen_image():
+    from rcf.monitor import FrameChange
+    s = _scene()
+    fc = FrameChange()
+    assert fc.update(s["image"]) == float("inf")                   # first frame: nothing to compare
+    assert fc.update(s["image"]) == 0.0                            # same image again: frozen
+    moved = np.roll(s["image"], 8, axis=2)                         # scene moved by 8 px
+    assert fc.update(moved) > 1.0
+    fc.reset()
+    assert fc.update(moved) == float("inf")
+    frozen = assess({**s, "frozen": True})
+    assert frozen["camera_lost"] and frozen["mode"] == FALLBACK_RADAR and frozen["reasons"] == []
+
+
+def test_stream_watchdog_enters_fallback_at_once():
+    ok = {"mode": NOMINAL, "camera_lost": False, "radar_lost": False}
+    sm = ModeStateMachine(enter_frames=2, exit_frames=3)
+    assert sm.step(ok) == NOMINAL
+    # one watchdog step is enough: the stream timeout already is the persistence check
+    assert sm.step({"mode": FALLBACK_RADAR, "camera_lost": True, "radar_lost": False}, camera_stream_lost=True) == FALLBACK_RADAR
+    assert [sm.step(ok) for _ in range(3)] == [FALLBACK_RADAR, FALLBACK_RADAR, NOMINAL]
+    assert sm.step(ok, radar_stream_lost=True) == FALLBACK_CAMERA
+    assert assess({**_scene(), "radar_stream_lost": True})["mode"] == FALLBACK_CAMERA

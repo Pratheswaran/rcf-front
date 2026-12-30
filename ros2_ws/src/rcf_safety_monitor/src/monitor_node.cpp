@@ -3,6 +3,7 @@
 // Subscribes  /camera/front/image/compressed   sensor_msgs/CompressedImage (raw camera, not the perception output:
 //                                              freedom from interference with the monitored chain)
 //             /radar/front/features            sensor_msgs/PointCloud2 from radar_preproc (one per image, image stamp)
+//             /radar/front/points              raw radar scans: arrival only (radar stream watchdog)
 // Publishes   /safety/health                   rcf_msgs/SensorHealth per frame (and per watchdog period)
 //             /safety/degraded                 std_msgs/Bool, true whenever the active mode is not NOMINAL
 //                                              (AEB demo: new escalations capped at FCW, REQ_SYS_015)
@@ -10,9 +11,14 @@
 //
 // The image is decoded and resized exactly as fusion_trt does (libjpeg-turbo, Pillow-exact antialiased resize to
 // 800x448), i.e. the image the thresholds were calibrated on. Image and radar features are paired by exact stamp;
-// an image whose features have not arrived within radar_wait_s counts as radar lost. Watchdog: if no camera frame
-// arrives for camera_timeout_s, the state machine is stepped with "camera lost" every camera_timeout_s
-// (0.3 s = REQ_SYS_002 budget at 12 Hz; raise it for 2 Hz keyframe-only recordings).
+// an image whose features have not arrived within radar_wait_s counts as radar lost. A frame whose block-grey
+// grid changed by less than cam_frozen_change against the previous frame is frozen (counts as camera lost).
+// Stream watchdogs (Step 66, thresholds from tools/eval/stream_timing_study.py): no camera frame for
+// camera_timeout_s, or no raw radar scan for radar_timeout_s (0.25 s each: 3 nominal periods; longest normal
+// nuScenes gaps 0.30 s camera, 2 of 197,465 above 0.25 s, and 0.23 s radar) puts that sensor in fallback at once.
+// The camera watchdog repeats every camera_timeout_s while the camera is silent; the radar watchdog publishes
+// once when it fires and then marks every frame until a scan arrives. Raise camera_timeout_s for 2 Hz
+// keyframe-only recordings.
 #include <rclcpp/rclcpp.hpp>
 
 #include <diagnostic_msgs/msg/diagnostic_array.hpp>
@@ -25,6 +31,7 @@
 #include <array>
 #include <chrono>
 #include <cstdio>
+#include <limits>
 #include <map>
 #include <string>
 #include <vector>
@@ -59,8 +66,10 @@ class MonitorNode : public rclcpp::Node {
     const auto sha = declare_parameter("thresholds_source_sha256", std::string("defaults (no parameter file)"));
     sm_ = mon::ModeStateMachine(static_cast<int>(declare_parameter("enter_frames", static_cast<int64_t>(2))),
                                 static_cast<int>(declare_parameter("exit_frames", static_cast<int64_t>(5))));
+    thr_.cam_frozen_change = declare_parameter("cam_frozen_change", thr_.cam_frozen_change);
     radar_wait_s_ = declare_parameter("radar_wait_s", 0.2);
-    camera_timeout_s_ = declare_parameter("camera_timeout_s", 0.3);
+    camera_timeout_s_ = declare_parameter("camera_timeout_s", 0.25);
+    radar_timeout_s_ = declare_parameter("radar_timeout_s", 0.25);
 
     health_pub_ = create_publisher<rcf_msgs::msg::SensorHealth>("/safety/health", rclcpp::QoS(20));
     degraded_pub_ = create_publisher<std_msgs::msg::Bool>("/safety/degraded", rclcpp::QoS(10));
@@ -76,24 +85,30 @@ class MonitorNode : public rclcpp::Node {
           radar_[toUs(m->header.stamp)] = static_cast<int>(m->width * m->height);
           tryProcess(false);
         });
+    scan_sub_ = create_subscription<PointCloud2>(
+        "/radar/front/points", rclcpp::QoS(10), [this](PointCloud2::ConstSharedPtr) {
+          last_scan_ = Clock::now();
+          radar_stream_lost_ = false;
+        });
     timer_ = create_wall_timer(std::chrono::milliseconds(20), [this] {
       tryProcess(true);
+      radarWatchdog();
       watchdog();
     });
     RCLCPP_INFO(get_logger(), "safety_monitor: thresholds %s; blur if sharpness < %.1f, dark > %.3f, saturated > %.3f, "
-                "featureless > %.3f; radar wait %.2f s, camera timeout %.2f s",
+                "featureless > %.3f, frozen if change < %.2f; radar wait %.2f s, camera timeout %.2f s, radar timeout %.2f s",
                 sha.c_str(), thr_.cam_sharpness, thr_.cam_dark_frac, thr_.cam_saturated_frac, thr_.cam_featureless_frac,
-                radar_wait_s_, camera_timeout_s_);
+                thr_.cam_frozen_change, radar_wait_s_, camera_timeout_s_, radar_timeout_s_);
   }
 
   ~MonitorNode() override {
     if (proc_ms_.empty()) return;
     std::sort(proc_ms_.begin(), proc_ms_.end());
     const auto q = [this](double f) { return proc_ms_[static_cast<size_t>(f * static_cast<double>(proc_ms_.size() - 1))]; };
-    std::printf("safety_monitor: %zu frames (%zu without radar features), %zu watchdog steps; active modes "
+    std::printf("safety_monitor: %zu frames (%zu without radar features, %zu frozen), %zu camera / %zu radar watchdog steps; active modes "
                 "NOMINAL %zu, DEGRADED %zu, FALLBACK_RADAR %zu, FALLBACK_CAMERA %zu, UNAVAILABLE %zu; "
                 "processing median %.2f ms / p99 %.2f ms\n",
-                proc_ms_.size(), no_radar_, watchdog_steps_, per_mode_[0], per_mode_[1], per_mode_[2], per_mode_[3],
+                proc_ms_.size(), no_radar_, frozen_, watchdog_steps_, radar_watchdog_steps_, per_mode_[0], per_mode_[1], per_mode_[2], per_mode_[3],
                 per_mode_[4], q(0.5), q(0.99));
     std::fflush(stdout);
   }
@@ -127,18 +142,40 @@ class MonitorNode : public rclcpp::Node {
   void process(const CompressedImage& img, int radar_points) {
     const auto t0 = Clock::now();
     mon::Assessment a{};
+    double change = std::numeric_limits<double>::infinity();
+    bool frozen = false;
     try {
       const auto full = jpeg_.decode(img.data.data(), img.data.size());
       const auto small = rcf_fusion_trt::resizeBilinearAA(full, kW, kH);
-      a = mon::assess(small.rgb.data(), kW, kH, radar_points, thr_);
+      change = fc_.update(small.rgb.data(), kW, kH);
+      frozen = change < thr_.cam_frozen_change;
+      frozen_ += frozen;
+      a = mon::assess(small.rgb.data(), kW, kH, radar_points, thr_, frozen, radar_stream_lost_);
     } catch (const std::exception& e) {   // corrupt frame = no usable image
       RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 2000, "undecodable camera frame: %s", e.what());
-      a = mon::assess(nullptr, kW, kH, radar_points, thr_);
+      fc_.reset();
+      a = mon::assess(nullptr, kW, kH, radar_points, thr_, false, radar_stream_lost_);
     }
-    const mon::Mode active = sm_.step(a.camera_lost, a.radar_lost, a.mode);
+    const mon::Mode active = sm_.step(a.camera_lost, a.radar_lost, a.mode, false, radar_stream_lost_);
     const double ms = std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
     proc_ms_.push_back(ms);
-    publish(img.header.stamp, rcf_msgs::msg::SensorHealth::SOURCE_FRAME, active, a, ms);
+    last_ = a;
+    publish(img.header.stamp, rcf_msgs::msg::SensorHealth::SOURCE_FRAME, active, a, ms, false, frozen, change);
+  }
+
+  // Raw radar scans stopped: radar lost at once (published now, not at the next camera frame)
+  void radarWatchdog() {
+    if (last_scan_ == Clock::time_point{} || radar_stream_lost_) return;
+    if (Clock::now() - last_scan_ < std::chrono::duration<double>(radar_timeout_s_)) return;
+    radar_stream_lost_ = true;
+    ++radar_watchdog_steps_;
+    mon::Assessment a = last_;   // camera state of the latest frame, radar lost
+    a.radar_lost = true;
+    a.radar_points = -1;
+    a.mode = a.camera_lost ? mon::UNAVAILABLE : mon::FALLBACK_CAMERA;
+    const mon::Mode active = sm_.step(a.camera_lost, true, a.mode, false, true);
+    publish(this->now(), rcf_msgs::msg::SensorHealth::SOURCE_WATCHDOG, active, a, 0.0, false, false,
+            std::numeric_limits<double>::infinity());
   }
 
   void watchdog() {
@@ -148,13 +185,21 @@ class MonitorNode : public rclcpp::Node {
     if (last_watchdog_ != Clock::time_point{} && now - last_watchdog_ < std::chrono::duration<double>(camera_timeout_s_)) return;
     last_watchdog_ = now;
     ++watchdog_steps_;
-    mon::Assessment a = mon::assess(nullptr, kW, kH, 0, thr_);   // no image, no features
-    const mon::Mode active = sm_.step(true, true, a.mode);
-    publish(this->now(), rcf_msgs::msg::SensorHealth::SOURCE_WATCHDOG, active, a, 0.0);
+    fc_.reset();
+    // no image: camera lost at once; radar judged by its own stream (no features exist without images)
+    mon::Assessment a{};
+    a.camera_lost = true;
+    a.radar_lost = radar_stream_lost_;
+    a.radar_points = -1;
+    a.mode = a.radar_lost ? mon::UNAVAILABLE : mon::FALLBACK_RADAR;
+    last_ = a;
+    const mon::Mode active = sm_.step(true, a.radar_lost, a.mode, true, radar_stream_lost_);
+    publish(this->now(), rcf_msgs::msg::SensorHealth::SOURCE_WATCHDOG, active, a, 0.0, true, false,
+            std::numeric_limits<double>::infinity());
   }
 
   void publish(const builtin_interfaces::msg::Time& stamp, std::uint8_t source, mon::Mode active,
-               const mon::Assessment& a, double ms) {
+               const mon::Assessment& a, double ms, bool camera_stream_lost, bool frozen, double change) {
     rcf_msgs::msg::SensorHealth h;
     h.header.stamp = stamp;
     h.header.frame_id = "base_link";
@@ -171,6 +216,10 @@ class MonitorNode : public rclcpp::Node {
     h.cam_featureless_frac = a.camera.featureless_frac;
     h.cam_sharpness = a.camera.sharpness;
     h.radar_points = a.radar_points;
+    h.camera_stream_lost = camera_stream_lost;
+    h.radar_stream_lost = radar_stream_lost_;
+    h.camera_frozen = frozen;
+    h.cam_change = change;
     h.processing_ms = static_cast<float>(ms);
     health_pub_->publish(h);
 
@@ -211,20 +260,24 @@ class MonitorNode : public rclcpp::Node {
 
   mon::Thresholds thr_;
   mon::ModeStateMachine sm_;
-  double radar_wait_s_ = 0.2, camera_timeout_s_ = 0.3;
+  double radar_wait_s_ = 0.2, camera_timeout_s_ = 0.25, radar_timeout_s_ = 0.25;
+  mon::FrameChange fc_;
+  mon::Assessment last_{};
+  bool radar_stream_lost_ = false;
+  Clock::time_point last_scan_{};
   rcf_fusion_trt::JpegDecoder jpeg_;
   std::map<std::int64_t, TimedImage> images_;
   std::map<std::int64_t, int> radar_;
   Clock::time_point last_image_{}, last_watchdog_{};
   mon::Mode last_active_ = mon::NOMINAL;
   std::vector<double> proc_ms_;
-  std::size_t no_radar_ = 0, watchdog_steps_ = 0;
+  std::size_t no_radar_ = 0, watchdog_steps_ = 0, radar_watchdog_steps_ = 0, frozen_ = 0;
   std::array<std::size_t, 5> per_mode_{};
   rclcpp::Publisher<rcf_msgs::msg::SensorHealth>::SharedPtr health_pub_;
   rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr degraded_pub_;
   rclcpp::Publisher<diagnostic_msgs::msg::DiagnosticArray>::SharedPtr diag_pub_;
   rclcpp::Subscription<CompressedImage>::SharedPtr img_sub_;
-  rclcpp::Subscription<PointCloud2>::SharedPtr radar_sub_;
+  rclcpp::Subscription<PointCloud2>::SharedPtr radar_sub_, scan_sub_;
   rclcpp::TimerBase::SharedPtr timer_;
 };
 

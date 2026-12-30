@@ -5,7 +5,9 @@ camera frame read from the recording, decoded with Pillow and resized to 800x448
 image fusion_trt sees), plus the point count of the radar features the node was paired with. Checked per
 frame: the six camera metrics (relative error), camera_lost / radar_lost / reasons / frame mode, and the
 debounced active mode from the Python state machine, fed the frames and the node's watchdog steps in the
-order they arrived. Also reported: how often the monitor left NOMINAL, why, the processing time, and a
+order they arrived. Checks across frames are recomputed too: the frame-to-frame change (frozen image) from the
+Python FrameChange over the same frame sequence (reset where the node's camera watchdog fired), and the radar
+stream flag carried by each message is applied as in the node. Also reported: how often the monitor left NOMINAL, why, the processing time, and a
 figure of the metrics against their thresholds.
 
 With --fault <bag>.fault.json (a recording from inject_faults.py) it also measures, end to end on the
@@ -37,7 +39,7 @@ from sensor_msgs.msg import CompressedImage
 from rcf_msgs.msg import SensorHealth
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "perception"))
-from rcf.monitor import ModeStateMachine, assess, load_thresholds  # noqa: E402
+from rcf.monitor import FrameChange, ModeStateMachine, assess, load_thresholds  # noqa: E402
 
 W, H = 800, 448
 REQ_LATENCY_MS = 300.0
@@ -147,10 +149,11 @@ def main() -> None:
     events = [(a, m) for a, m in events if a <= last[0]]   # watchdog steps after the last frame = end of replay
     frames = {stamp_ns(m.header.stamp): (a, m) for a, m in events if m.source == SensorHealth.SOURCE_FRAME}
     n_watchdog = sum(m.source == SensorHealth.SOURCE_WATCHDOG for _, m in events)
+    n_cam_wd = sum(m.source == SensorHealth.SOURCE_WATCHDOG and m.camera_stream_lost for _, m in events)
     off = float(np.median(offsets)) if offsets else 0.0          # arrival = stamp + off
     jpegs = load_jpegs(Path(args.bag))
     print(f"recorded: {len(frames)} health messages for {len(jpegs)} camera frames in the recording; "
-          f"{n_watchdog} watchdog steps during the drive")
+          f"{n_watchdog} watchdog steps during the drive (camera {n_cam_wd}, radar {n_watchdog - n_cam_wd})")
     if not frames:
         sys.exit("no health messages recorded")
     missing = sorted(set(jpegs) - set(frames))
@@ -158,28 +161,42 @@ def main() -> None:
     drive_t = lambda arrival: arrival - off - t0 * 1e-9          # noqa: E731  arrival -> seconds into the drive
 
     sm = ModeStateMachine()
+    fc = FrameChange()
+    n_frozen = 0
     worst = {k: 0.0 for k in METRICS}
     flag_fail = mode_fail = 0
     first_fail, rows, bar = None, [], []
     for arrival, m in events:
-        if m.source == SensorHealth.SOURCE_WATCHDOG:               # no image, no features
-            ref = assess({"radar": np.zeros((0, 1))}, thr)
-            ref_mode = sm.step(ref)
+        if m.source == SensorHealth.SOURCE_WATCHDOG:
+            # camera watchdog: camera lost, radar by its own stream; radar watchdog: radar lost, camera as before
+            if m.camera_stream_lost:
+                fc.reset()
+                flag_fail += not (m.camera_lost and m.radar_lost == m.radar_stream_lost)
+            else:
+                flag_fail += not (m.radar_stream_lost and m.radar_lost)
+            ref_mode = sm.step({"camera_lost": m.camera_lost, "radar_lost": m.radar_lost, "mode": MODES[m.frame_mode]},
+                               camera_stream_lost=m.camera_stream_lost, radar_stream_lost=m.radar_stream_lost)
             mode_fail += MODES[m.mode] != ref_mode
             bar.append((drive_t(arrival), MODES[m.mode]))
             continue
         s = stamp_ns(m.header.stamp)
         if s not in jpegs:
             sys.exit(f"health message for stamp {s} has no camera frame in the recording")
-        ref = assess({"image": reference_image(jpegs[s]), "radar": np.zeros((m.radar_points, 1))}, thr)
-        ref_mode = sm.step(ref)
+        img = reference_image(jpegs[s])
+        change = fc.update(img)
+        frozen = change < thr.cam_frozen_change
+        n_frozen += frozen
+        ref = assess({"image": img, "radar": np.zeros((max(m.radar_points, 0), 1)), "frozen": frozen,
+                      "radar_stream_lost": bool(m.radar_stream_lost)}, thr)
+        ref_mode = sm.step(ref, radar_stream_lost=bool(m.radar_stream_lost))
         node_vals = {k: float(getattr(m, f)) for k, f in METRICS.items()}
         for k in METRICS:
             r = ref["camera"][k]
             worst[k] = max(worst[k], abs(node_vals[k] - r) / max(1.0, abs(r)))
         node_reasons = sorted(v for b, v in REASONS.items() if m.reasons & b)
         flags_ok = (m.camera_lost == ref["camera_lost"] and m.radar_lost == ref["radar_lost"]
-                    and node_reasons == sorted(ref["reasons"]) and MODES[m.frame_mode] == ref["mode"])
+                    and node_reasons == sorted(ref["reasons"]) and MODES[m.frame_mode] == ref["mode"]
+                    and m.camera_frozen == frozen and (m.cam_change == change))   # exact: integer sums both sides
         mode_ok = MODES[m.mode] == ref_mode
         flag_fail += not flags_ok
         mode_fail += not mode_ok
@@ -201,7 +218,8 @@ def main() -> None:
     false_alarms = sum(r["node_mode"] != "NOMINAL" for r in rows if args.startup <= r["t"] < t_on)
     print(f"camera metrics, worst relative error (tol {args.tol:g}): "
           + ", ".join(f"{k} {v:.2e}" for k, v in worst.items()))
-    print(f"per-frame flags (camera_lost, radar_lost, reasons, frame mode): {len(rows) - flag_fail}/{len(rows)} identical")
+    print(f"per-step flags (camera_lost, radar_lost, reasons, frame mode, frozen, frame change): "
+          f"{len(events) - flag_fail}/{len(events)} identical; frozen frames {n_frozen}")
     print(f"active mode after debouncing (frames + watchdog steps): {len(events) - mode_fail}/{len(events)} identical")
     if first_fail:
         print(f"  first mismatch at stamp {first_fail[0]}: frame mode node {first_fail[1]} / python {first_fail[2]}, "
@@ -250,7 +268,8 @@ def main() -> None:
         "bag": args.bag, "frames": len(rows), "missing": len(missing), "watchdog_steps": n_watchdog,
         "worst_rel_error": worst, "tol": args.tol, "flag_mismatches": flag_fail, "mode_mismatches": mode_fail,
         "active_modes": dict(active), "frame_modes": dict(per_frame), "reasons": dict(reasons),
-        "false_alarms": false_alarms, "frames_without_radar": no_radar,
+        "false_alarms": false_alarms, "frames_without_radar": no_radar, "frozen_frames": n_frozen,
+        "camera_watchdog_steps": n_cam_wd,
         "ms_median": float(np.median(ms)), "ms_p99": float(np.percentile(ms, 99)),
         "equivalent": bool(equivalent), "pass": bool(status), "fault": result, "bar": bar, "series": rows}, indent=1))
     print(f"figure: {fig}")

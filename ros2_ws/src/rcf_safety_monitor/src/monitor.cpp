@@ -1,5 +1,6 @@
 #include "rcf_safety_monitor/monitor.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <vector>
 
@@ -17,18 +18,37 @@ void meanStd(const std::vector<double>& v, double& mean, double& sd) {
 }
 }  // namespace
 
-CameraHealth cameraHealth(const std::uint8_t* rgb, int width, int height, const Thresholds& t) {
-  // grey = 4x4 block mean of the channel mean on the largest multiple-of-4 crop, from exact integer block sums
-  // divided once (bit-identical to the Python reference, so blocks exactly at the 20 / 250 limits cannot flip)
+std::vector<std::uint32_t> blockSums(const std::uint8_t* rgb, int width, int height) {
   const int H = (height / 4) * 4, W = (width / 4) * 4;
-  const int h = H / 4, w = W / 4;
-  std::vector<std::uint32_t> sum(static_cast<size_t>(h) * static_cast<size_t>(w), 0);
+  const int w = W / 4;
+  std::vector<std::uint32_t> sum(static_cast<size_t>(H / 4) * static_cast<size_t>(w), 0);
   for (int y = 0; y < H; ++y) {
     const std::uint8_t* row = rgb + static_cast<size_t>(y) * static_cast<size_t>(width) * 3;
     for (int x = 0; x < W; ++x)
       sum[static_cast<size_t>(y / 4) * static_cast<size_t>(w) + static_cast<size_t>(x / 4)] +=
           static_cast<std::uint32_t>(row[3 * x]) + row[3 * x + 1] + row[3 * x + 2];
   }
+  return sum;
+}
+
+double FrameChange::update(const std::uint8_t* rgb, int width, int height) {
+  std::vector<std::uint32_t> s = blockSums(rgb, width, height);
+  double change = std::numeric_limits<double>::infinity();
+  if (!prev_.empty() && prev_.size() == s.size()) {
+    std::int64_t total = 0;   // exact: |difference| of integer sums, divided once (as the Python reference)
+    for (size_t i = 0; i < s.size(); ++i)
+      total += s[i] > prev_[i] ? static_cast<std::int64_t>(s[i] - prev_[i]) : static_cast<std::int64_t>(prev_[i] - s[i]);
+    change = static_cast<double>(total) / (48.0 * static_cast<double>(s.size()));
+  }
+  prev_ = std::move(s);
+  return change;
+}
+
+CameraHealth cameraHealth(const std::uint8_t* rgb, int width, int height, const Thresholds& t) {
+  // grey = 4x4 block mean of the channel mean on the largest multiple-of-4 crop, from exact integer block sums
+  // divided once (bit-identical to the Python reference, so blocks exactly at the 20 / 250 limits cannot flip)
+  const int w = ((width / 4) * 4) / 4, h = ((height / 4) * 4) / 4;
+  const std::vector<std::uint32_t> sum = blockSums(rgb, width, height);
   std::vector<double> grey(sum.size());
   for (size_t i = 0; i < sum.size(); ++i) grey[i] = static_cast<double>(sum[i]) / 48.0;
 
@@ -68,13 +88,14 @@ CameraHealth cameraHealth(const std::uint8_t* rgb, int width, int height, const 
   return c;
 }
 
-Assessment assess(const std::uint8_t* rgb, int width, int height, int radar_points, const Thresholds& t) {
+Assessment assess(const std::uint8_t* rgb, int width, int height, int radar_points, const Thresholds& t,
+                  bool frozen, bool radar_stream_lost) {
   Assessment a{};
   a.radar_points = radar_points;
   a.camera_lost = true;
   if (rgb != nullptr) {
     a.camera = cameraHealth(rgb, width, height, t);
-    a.camera_lost = a.camera.std < t.cam_lost_std;
+    a.camera_lost = a.camera.std < t.cam_lost_std || frozen;
   }
   if (!a.camera_lost) {
     if (a.camera.featureless_frac > t.cam_featureless_frac) a.reasons |= CAM_FEATURELESS;
@@ -82,7 +103,7 @@ Assessment assess(const std::uint8_t* rgb, int width, int height, int radar_poin
     if (a.camera.saturated_frac > t.cam_saturated_frac) a.reasons |= CAM_SATURATED;
     if (a.camera.sharpness < t.cam_sharpness) a.reasons |= CAM_BLUR;
   }
-  a.radar_lost = radar_points <= t.radar_lost_points;
+  a.radar_lost = radar_points <= t.radar_lost_points || radar_stream_lost;
   if (a.camera_lost && a.radar_lost) a.mode = UNAVAILABLE;
   else if (a.camera_lost) a.mode = FALLBACK_RADAR;
   else if (a.radar_lost) a.mode = FALLBACK_CAMERA;
@@ -90,9 +111,13 @@ Assessment assess(const std::uint8_t* rgb, int width, int height, int radar_poin
   return a;
 }
 
-Mode ModeStateMachine::step(bool camera_lost, bool radar_lost, Mode frame_mode) {
-  lost_cam_ = camera_lost ? lost_cam_ + 1 : 0;
-  lost_rad_ = radar_lost ? lost_rad_ + 1 : 0;
+Mode ModeStateMachine::step(bool camera_lost, bool radar_lost, Mode frame_mode, bool camera_stream_lost,
+                            bool radar_stream_lost) {
+  camera_lost = camera_lost || camera_stream_lost;
+  radar_lost = radar_lost || radar_stream_lost;
+  // a stream watchdog enters the fallback at once: its timeout already is the persistence check
+  lost_cam_ = camera_stream_lost ? std::max(lost_cam_ + 1, enter_) : camera_lost ? lost_cam_ + 1 : 0;
+  lost_rad_ = radar_stream_lost ? std::max(lost_rad_ + 1, enter_) : radar_lost ? lost_rad_ + 1 : 0;
   const bool cam_out = lost_cam_ >= enter_, rad_out = lost_rad_ >= enter_;
   Mode target;
   if (cam_out && rad_out) target = UNAVAILABLE;
