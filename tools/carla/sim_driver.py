@@ -1,21 +1,24 @@
 #!/usr/bin/env python3
-"""CARLA simulation driver (ADR-0016): ego vehicle with the nuScenes front-sensor layout, synchronous
-ticking, a lane-following controller, and the vehicle signals the production ego_motion node expects,
-all stamped with simulation time.
+"""CARLA simulation driver (ADR-0016..0019): ego vehicle with the nuScenes front-sensor layout, synchronous
+ticking, a lane-following controller, the vehicle signals the production ego_motion node expects, traffic,
+ground truth, and object-level AEB scenarios, all stamped with simulation time.
 
-Runs inside the dev container (rclpy + carla). CARLA publishes camera and radar itself (native ROS 2).
-This driver publishes:
+Runs inside the dev container (rclpy + carla; rcf_msgs when --objects-from-gt). CARLA publishes camera and
+radar itself (native ROS 2). This driver publishes:
   /vehicle/wheel_speeds  sensor_msgs/JointState  velocity = [fl, fr, rl, rr] rpm (no-slip kinematics)
   /vehicle/steering      sensor_msgs/JointState  position[0] = steering-wheel angle (rad, + = left)
   /vehicle/imu           sensor_msgs/Imu         angular velocity (rad/s), specific force incl. gravity
   /vehicle/twist         geometry_msgs/TwistStamped  rear-axle velocity + yaw rate (ideal = ground truth)
+  /sim/gt_vehicles       geometry_msgs/PoseArray  other vehicles' box centres in base_link
+  /perception/objects    rcf_msgs/DetectedObjectArray  (only --objects-from-gt: object-level SIL, ADR-0019)
   /tf_static             base_link -> cam_front (optical axes), base_link -> radar_front
+and applies /aeb/command (rcf_msgs/AebCommand) as brake: requested deceleration -> brake pedal (feed-forward +
+correction on the measured deceleration). After the AEB has braked, the driver model never presses the
+throttle again and holds the car at standstill (FMVSS 127 tests: no driver input); whether the AEB itself
+released early is logged.
 CARLA is left-handed (y to the right): vectors -> (x, -y, z), angular velocity -> (-wx, wy, -wz),
 steering angle sign flipped. base_link = rear-axle centre on the ground, as in nuScenes.
-
-Driving: own controller by default (pure pursuit on the lane centre, steering-rate limited like an
-electric power steering, PI speed control). CARLA's autopilot (--autopilot) pulses the steering by up to
-45 deg of steering-wheel angle per 0.05 s tick, which no real driver or steering system does.
+Driving: own controller by default (pure pursuit, 360 deg/s steering-wheel rate limit, PI speed control).
 """
 import argparse
 import json
@@ -39,9 +42,10 @@ RADAR_YAW_DEG = 0.2
 CAM_FOV_DEG = 64.56
 RADAR_TICK = 0.1
 STEERING_RATIO = 15.0
-STEER_RATE_SW_DEG_S = 360.0       # steering-wheel rate limit of the controller
+STEER_RATE_SW_DEG_S = 360.0
 G = 9.81
 WHEELS = ("fl", "fr", "rl", "rr")
+STATE_NAMES = {0: "OFF", 1: "STANDBY", 2: "FCW", 3: "PARTIAL_BRAKE", 4: "FULL_BRAKE"}
 
 
 def ros_time(t):
@@ -124,6 +128,31 @@ def straightest_spawn(cmap, spawns, ahead_m=300.0, step=5.0):
     return best, best_cost
 
 
+class BrakeActuator:
+    """AEB requested deceleration -> CARLA brake pedal; latches 'AEB has braked' for the driver model."""
+
+    def __init__(self, a_max=9.0):
+        self.a_req, self.state, self.ttc, self.cmd_t = 0.0, 0, float("inf"), None
+        self.integ, self.a_max, self.engaged, self.last_brake = 0.0, a_max, False, 0.0
+
+    def on_cmd(self, m):
+        self.a_req = float(m.requested_deceleration)
+        self.state, self.ttc = int(m.state), float(m.time_to_collision)
+        self.cmd_t = m.header.stamp.sec + m.header.stamp.nanosec * 1e-9
+        if self.a_req > 0:
+            self.engaged = True
+
+    def brake(self, a_meas, v, dt):
+        if v < 0.3 and self.engaged:
+            return 1.0                                  # standstill hold
+        if self.a_req <= 0:
+            self.integ = 0.0
+            return 0.0
+        self.integ = max(-0.3, min(0.3, self.integ + 0.5 * (self.a_req - a_meas) * dt))
+        self.last_brake = max(0.0, min(1.0, self.a_req / self.a_max + self.integ))
+        return self.last_brake
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--map", default="Town04")
@@ -133,6 +162,13 @@ def main():
     ap.add_argument("--autopilot", action="store_true", help="use CARLA's traffic-manager autopilot instead")
     ap.add_argument("--traffic", type=int, default=0, help="vehicles in the neighbouring same-direction lanes")
     ap.add_argument("--traffic-speed", type=float, default=10.0, help="traffic target speed (m/s)")
+    ap.add_argument("--scenario", choices=("drive", "stopped_lead"), default="drive")
+    ap.add_argument("--lead-distance", type=float, default=150.0, help="stopped_lead: lane distance ahead (m)")
+    ap.add_argument("--lead-vehicle", default="vehicle.tesla.model3")
+    ap.add_argument("--objects-from-gt", action="store_true", help="publish ground truth as /perception/objects")
+    ap.add_argument("--obj-pos-sigma", type=float, default=0.3, help="covariance given to GT objects (m)")
+    ap.add_argument("--obj-vel-sigma", type=float, default=0.5, help="covariance given to GT objects (m/s)")
+    ap.add_argument("--no-sensors", action="store_true", help="do not spawn camera and radar")
     ap.add_argument("--realtime", action="store_true", help="pace the simulation to wall-clock time")
     ap.add_argument("--duration", type=float, default=60.0, help="simulated seconds of driving")
     ap.add_argument("--dt", type=float, default=0.05)
@@ -154,6 +190,13 @@ def main():
     node.create_subscription(CameraInfo, "/carla/ego/front_camera/camera_info",
                              lambda m: cam_stamps.append(m.header.stamp.sec + m.header.stamp.nanosec * 1e-9),
                              qos_profile_sensor_data)
+    act_brake = BrakeActuator()
+    pub_obj = None
+    if a.objects_from_gt or a.scenario != "drive":
+        from rcf_msgs.msg import AebCommand, DetectedObject, DetectedObjectArray
+        node.create_subscription(AebCommand, "/aeb/command", act_brake.on_cmd, QoSProfile(depth=10))
+        if a.objects_from_gt:
+            pub_obj = node.create_publisher(DetectedObjectArray, "/perception/objects", QoSProfile(depth=10))
 
     client = connect()
     world = client.get_world()
@@ -168,8 +211,10 @@ def main():
     cmap = world.get_map()
     bl = world.get_blueprint_library()
     actors, collisions = [], []
-    rep = {"map": a.map, "vehicle": a.vehicle, "dt": a.dt,
-           "controller": "autopilot" if a.autopilot else f"own (pure pursuit, {a.speed} m/s)"}
+    rep = {"map": a.map, "vehicle": a.vehicle, "dt": a.dt, "scenario": a.scenario,
+           "controller": "autopilot" if a.autopilot else f"own (pure pursuit, {a.speed} m/s)",
+           "objects_from_gt": a.objects_from_gt}
+    timeline = []
     try:
         spawns = cmap.get_spawn_points()
         idx, cost = (a.spawn_index, None) if a.spawn_index >= 0 else straightest_spawn(cmap, spawns)
@@ -178,11 +223,22 @@ def main():
         set_attrs(vbp, role_name="hero", ros_name="ego")
         ego = world.spawn_actor(vbp, spawns[idx])
         actors.append(ego)
-        for _ in range(40):            # let the car drop onto the road and the suspension settle (2 s)
+
+        lead = None
+        if a.scenario == "stopped_lead":
+            wp0 = cmap.get_waypoint(spawns[idx].location, project_to_road=True, lane_type=carla.LaneType.Driving)
+            ltf = wp0.next(a.lead_distance)[0].transform
+            ltf.location.z += 0.3
+            lbp = bl.find(a.lead_vehicle)
+            set_attrs(lbp, role_name="lead")
+            lead = world.spawn_actor(lbp, ltf)
+            lead.apply_control(carla.VehicleControl(hand_brake=True, brake=1.0))
+            actors.append(lead)
+
+        for _ in range(40):            # let the cars drop onto the road and the suspension settle (2 s)
             world.tick()
         client.set_timeout(20)
 
-        # vehicle geometry from the physics model (CARLA-local axes, metres), measured after settling
         tr = ego.get_transform()
         inv = tr.get_inverse_matrix()
         pc = ego.get_physics_control()
@@ -196,6 +252,7 @@ def main():
         bb = ego.bounding_box
         ground_z = bb.location.z - bb.extent.z
         base = np.array([rear[0], rear[1], ground_z])        # base_link in CARLA-local axes
+        front_bumper = float(bb.location.x + bb.extent.x - rear[0])
         probe = tr.transform(carla.Location(x=float(rear[0]), y=float(rear[1]), z=float(rear[2]) + 1.0))
         lp = world.ground_projection(probe, 5.0)
         road_z = float(to_local(inv, vec(lp.location))[2]) if lp is not None else None
@@ -204,6 +261,7 @@ def main():
             "wheelbase_m": round(wheelbase, 3), "track_rear_m": round(float(abs(wl[3][1] - wl[2][1])), 3),
             "wheel_radius_m": [round(r, 4) for r in radius], "max_steer_deg": round(math.degrees(max_steer), 1),
             "rear_axle_from_origin_m": [round(float(c), 3) for c in rear],
+            "front_bumper_from_base_m": round(front_bumper, 3),
             "ground_z_from_origin_m": round(float(ground_z), 3),
             "wheel_centre_minus_radius_m": round(float(rear[2] - ground_z - radius[2]), 3),
             "wheel_position_units": "cm" if scale == 0.01 else "m",
@@ -213,30 +271,34 @@ def main():
             return carla.Transform(carla.Location(x=float(base[0] + xyz[0]), y=float(base[1] - xyz[1]),
                                                   z=float(base[2] + xyz[2])), carla.Rotation(yaw=-yaw_deg))
 
-        cbp = bl.find("sensor.camera.rgb")
-        set_attrs(cbp, image_size_x=1600, image_size_y=900, fov=CAM_FOV_DEG, sensor_tick=0.1,
-                  ros_name="front_camera", role_name="front_camera")
-        cam = world.spawn_actor(cbp, carla_tf(CAM_XYZ), attach_to=ego)
-        rbp = bl.find("sensor.other.radar")
-        set_attrs(rbp, horizontal_fov=64, vertical_fov=10, range=70, points_per_second=4000,
-                  sensor_tick=RADAR_TICK, ros_name="front_radar", role_name="front_radar")
-        radar = world.spawn_actor(rbp, carla_tf(RADAR_XYZ, RADAR_YAW_DEG), attach_to=ego)
+        if not a.no_sensors:
+            cbp = bl.find("sensor.camera.rgb")
+            set_attrs(cbp, image_size_x=1600, image_size_y=900, fov=CAM_FOV_DEG, sensor_tick=0.1,
+                      ros_name="front_camera", role_name="front_camera")
+            cam = world.spawn_actor(cbp, carla_tf(CAM_XYZ), attach_to=ego)
+            rbp = bl.find("sensor.other.radar")
+            set_attrs(rbp, horizontal_fov=64, vertical_fov=10, range=70, points_per_second=4000,
+                      sensor_tick=RADAR_TICK, ros_name="front_radar", role_name="front_radar")
+            radar = world.spawn_actor(rbp, carla_tf(RADAR_XYZ, RADAR_YAW_DEG), attach_to=ego)
+            actors += [cam, radar]
+            cam.enable_for_ros()
+            radar.enable_for_ros()
         col = world.spawn_actor(bl.find("sensor.other.collision"), carla.Transform(), attach_to=ego)
-        actors += [cam, radar, col]
+        actors.append(col)
+
         def on_collision(e):   # runs in a CARLA thread: never let an exception escape (it aborts the process)
             try:
-                other = e.other_actor.type_id if e.other_actor is not None else 'unknown'
+                other = e.other_actor.type_id if e.other_actor is not None else "unknown"
             except RuntimeError:
-                other = 'destroyed actor'
+                other = "destroyed actor"
             try:
                 imp = math.sqrt(e.normal_impulse.x ** 2 + e.normal_impulse.y ** 2 + e.normal_impulse.z ** 2)
-                collisions.append((e.timestamp, other, imp))
+                v = ego.get_velocity()
+                collisions.append((e.timestamp, other, imp, math.sqrt(v.x ** 2 + v.y ** 2 + v.z ** 2)))
             except RuntimeError:
                 pass
 
         col.listen(on_collision)
-        cam.enable_for_ros()
-        radar.enable_for_ros()
 
         R_opt = np.array([[0, 0, 1], [-1, 0, 0], [0, -1, 0]], float)  # columns: camera x, y, z in base_link
         yaw = math.radians(RADAR_YAW_DEG)
@@ -249,19 +311,19 @@ def main():
             ego_wp = cmap.get_waypoint(ego.get_location(), project_to_road=True, lane_type=carla.LaneType.Driving)
             lanes = [ln for ln in (ego_wp.get_left_lane(), ego_wp.get_right_lane())
                      if ln is not None and ln.lane_type == carla.LaneType.Driving and ln.lane_id * ego_wp.lane_id > 0]
-            vbps = sorted((b for b in bl.filter('vehicle.*') if int(b.get_attribute('number_of_wheels')) == 4),
+            vbps = sorted((b for b in bl.filter("vehicle.*") if int(b.get_attribute("number_of_wheels")) == 4),
                           key=lambda b: b.id)
-            for dist in np.arange(25.0, 25.0 + 30.0 * a.traffic, 30.0):
+            for d_ahead in np.arange(25.0, 25.0 + 30.0 * a.traffic, 30.0):
                 for lane in lanes:
                     if len(traffic) >= a.traffic:
                         break
-                    nxt = lane.next(float(dist))
+                    nxt = lane.next(float(d_ahead))
                     if not nxt:
                         continue
                     tsp = nxt[0].transform
                     tsp.location.z += 0.5
                     tbp = vbps[len(traffic) * 7 % len(vbps)]
-                    set_attrs(tbp, role_name='traffic')
+                    set_attrs(tbp, role_name="traffic")
                     act = world.try_spawn_actor(tbp, tsp)
                     if act is None:
                         continue
@@ -273,14 +335,16 @@ def main():
                         pass
                     traffic.append(act)
             actors += traffic
-        rep['traffic'] = {'requested': a.traffic, 'spawned': len(traffic), 'speed_mps': a.traffic_speed,
-                          'types': sorted({t.type_id for t in traffic}),
-                          'half_length_m_median': round(float(np.median([t.bounding_box.extent.x for t in traffic])), 2)
+        rep["traffic"] = {"requested": a.traffic, "spawned": len(traffic), "speed_mps": a.traffic_speed,
+                          "types": sorted({t.type_id for t in traffic}),
+                          "half_length_m_median": round(float(np.median([t.bounding_box.extent.x for t in traffic])), 2)
                           if traffic else None}
-        steer_rate = math.radians(STEER_RATE_SW_DEG_S / STEERING_RATIO) * a.dt / max_steer  # per tick, normalised
+        others = traffic + ([lead] if lead is not None else [])
+
+        steer_rate = math.radians(STEER_RATE_SW_DEG_S / STEERING_RATIO) * a.dt / max_steer
         ctl = {"steer": 0.0, "integ": 0.0}
 
-        def control(v_fwd):
+        def control(v_fwd, a_meas):
             trc = ego.get_transform()
             wp = cmap.get_waypoint(trc.location, project_to_road=True, lane_type=carla.LaneType.Driving)
             ld = max(8.0, 1.0 * v_fwd)
@@ -292,18 +356,23 @@ def main():
             delta = math.atan(2 * wheelbase * math.sin(alpha) / max(math.hypot(p[0], p[1]), 1e-3))
             cmd = max(-1.0, min(1.0, delta / max_steer))
             ctl["steer"] += max(-steer_rate, min(steer_rate, cmd - ctl["steer"]))
+            if act_brake.engaged:                                      # AEB has braked: driver stays off the throttle
+                brake = act_brake.brake(a_meas, v_fwd, a.dt)
+                ego.apply_control(carla.VehicleControl(throttle=0.0, brake=float(brake), steer=float(ctl["steer"])))
+                return brake
             err = a.speed - v_fwd
             ctl["integ"] = max(-20.0, min(20.0, ctl["integ"] + err * a.dt))
             u = 0.3 * err + 0.05 * ctl["integ"]
-            ego.apply_control(carla.VehicleControl(throttle=float(max(0.0, min(0.8, u))),
-                                                   brake=float(max(0.0, min(1.0, -u))) if err < -0.5 else 0.0,
+            brake = max(0.0, min(1.0, -u)) if err < -0.5 else 0.0
+            ego.apply_control(carla.VehicleControl(throttle=float(max(0.0, min(0.8, u))), brake=float(brake),
                                                    steer=float(ctl["steer"])))
+            return brake
 
         if a.autopilot:
             ego.set_autopilot(True, tm.get_port())
         for _ in range(20):
             if not a.autopilot:
-                control(0.0)
+                control(0.0, 0.0)
             world.tick()
             rclpy.spin_once(node, timeout_sec=0)
         print("DRIVING", flush=True)
@@ -312,12 +381,14 @@ def main():
         r_wheels = [to_ros(p) for p in wl]
         locs = (carla.VehicleWheelLocation.FL_Wheel, carla.VehicleWheelLocation.FR_Wheel)
         snaps, speeds, yaw_rates, steer_road = [], [], [], []
-        v_fwd = 0.0
+        v_fwd, a_meas, brake_cmd = 0.0, 0.0, 0.0
+        cmd_seen = set()
         n = int(a.duration / a.dt)
         t0 = last = time.time()
+        stopped_since = None
         for i in range(n):
             if not a.autopilot:
-                control(v_fwd)
+                brake_cmd = control(v_fwd, a_meas)
             world.tick()
             t = world.get_snapshot().timestamp.elapsed_seconds
             snaps.append(t)
@@ -328,6 +399,7 @@ def main():
             wl_c = to_local(inv, vec(ego.get_angular_velocity()), 0.0)
             w = np.radians([-wl_c[0], wl_c[1], -wl_c[2]])
             acc = to_ros(to_local(inv, vec(ego.get_acceleration()), 0.0))
+            a_meas = float(-acc[0])
 
             def vel_at(r):
                 return np.array([v[0] - w[2] * r[1], v[1] + w[2] * r[0]])
@@ -361,25 +433,68 @@ def main():
             tw.header.stamp, tw.header.frame_id = st, "base_link"
             tw.twist.linear.x, tw.twist.linear.y, tw.twist.angular.z = float(vr[0]), float(vr[1]), float(w[2])
             pub_t.publish(tw)
-            if traffic:
+
+            gap = None
+            if others:
                 pa = PoseArray()
-                pa.header.stamp, pa.header.frame_id = st, 'base_link'
-                for act in traffic:
-                    c = act.get_transform().transform(act.bounding_box.location)
+                pa.header.stamp, pa.header.frame_id = st, "base_link"
+                objs = []
+                for act in others:
+                    atr = act.get_transform()
+                    c = atr.transform(act.bounding_box.location)
                     q = to_ros(to_local(inv, vec(c)) - base)
                     pose = Pose()
                     pose.position.x, pose.position.y, pose.position.z = map(float, q)
                     pa.poses.append(pose)
+                    vo = to_ros(to_local(inv, vec(act.get_velocity()), 0.0))
+                    yaw_rel = -math.radians((atr.rotation.yaw - tr.rotation.yaw + 180) % 360 - 180)
+                    e = act.bounding_box.extent
+                    objs.append((q, vo, yaw_rel, (2 * e.x, 2 * e.y, 2 * e.z)))
+                    if act is lead:
+                        gap = float(q[0] - e.x - front_bumper)
                 pub_gt.publish(pa)
+                if pub_obj is not None and i % 2 == 0:            # 10 Hz, like the camera
+                    arr = DetectedObjectArray()
+                    arr.header.stamp, arr.header.frame_id = st, "base_link"
+                    for q, vo, yaw_rel, size in objs:
+                        o = DetectedObject()
+                        o.classification, o.score = DetectedObject.CAR, 0.95
+                        o.position.x, o.position.y, o.position.z = map(float, q)
+                        o.yaw = float(yaw_rel)
+                        o.size.x, o.size.y, o.size.z = map(float, size)
+                        o.velocity.x, o.velocity.y = float(vo[0]), float(vo[1])
+                        ps, vs = a.obj_pos_sigma ** 2, a.obj_vel_sigma ** 2
+                        o.position_covariance = [ps, 0.0, 0.0, ps]
+                        o.velocity_covariance = [vs, 0.0, 0.0, vs]
+                        arr.objects.append(o)
+                    pub_obj.publish(arr)
+
             rclpy.spin_once(node, timeout_sec=0)
+            if act_brake.cmd_t is not None and act_brake.cmd_t not in cmd_seen:
+                cmd_seen.add(act_brake.cmd_t)
+                timeline_cmd_delay = t - act_brake.cmd_t
+            else:
+                timeline_cmd_delay = None
+            timeline.append({"t": round(t, 3), "v": round(v_fwd, 3), "gap": None if gap is None else round(gap, 3),
+                             "state": act_brake.state, "a_req": round(act_brake.a_req, 2),
+                             "a_meas": round(a_meas, 2), "brake": round(brake_cmd, 3), "ttc": act_brake.ttc,
+                             "cmd_delay": None if timeline_cmd_delay is None else round(timeline_cmd_delay, 3)})
             speeds.append(vr[0]); yaw_rates.append(w[2]); steer_road.append(0.5 * (delta[0] + delta[1]))
             if a.realtime:   # pace AFTER publishing, so the signals of a tick leave right after it
                 lag = (i + 1) * a.dt - (time.time() - t0)
                 if lag > 0:
                     time.sleep(lag)
             if time.time() - last >= 2.0:
-                print(f"heartbeat tick {i} sim {t:.1f} s speed {vr[0]:.1f} m/s", flush=True)
+                print(f"heartbeat tick {i} sim {t:.1f} s speed {vr[0]:.1f} m/s"
+                      + ("" if gap is None else f" gap {gap:.1f} m AEB {STATE_NAMES.get(act_brake.state)}"), flush=True)
                 last = time.time()
+            if a.scenario == "stopped_lead":                     # end 2 s after standstill, or after a collision
+                if act_brake.engaged and v_fwd < 0.05:
+                    stopped_since = stopped_since if stopped_since is not None else t
+                    if t - stopped_since > 2.0:
+                        break
+                if collisions and t - (collisions[0][0]) > 2.0:
+                    break
         wall = time.time() - t0
         for _ in range(10):
             rclpy.spin_once(node, timeout_sec=0.05)
@@ -387,21 +502,24 @@ def main():
         offs = [float(c - snaps_a[np.argmin(np.abs(snaps_a - c))]) for c in cam_stamps
                 if snaps_a[0] <= c <= snaps_a[-1] + a.dt]
         sw_steps = np.abs(np.diff(np.degrees(steer_road))) * STEERING_RATIO
+        ticks = len(snaps)
         rep.update({
-            "ticks": n, "sim_s": round(n * a.dt, 2), "wall_s": round(wall, 2),
-            "real_time_factor": round(n * a.dt / wall, 2),
+            "ticks": ticks, "sim_s": round(ticks * a.dt, 2), "wall_s": round(wall, 2),
+            "real_time_factor": round(ticks * a.dt / wall, 2),
             "speed_mps": {"mean": round(statistics.mean(speeds), 2), "max": round(max(speeds), 2),
-                          "last_half_mean": round(statistics.mean(speeds[n // 2:]), 2)},
+                          "last_half_mean": round(statistics.mean(speeds[ticks // 2:]), 2)},
             "yaw_rate_rad_s_abs_max": round(max(abs(x) for x in yaw_rates), 3),
             "road_wheel_angle_deg_abs_max": round(math.degrees(max(abs(x) for x in steer_road)), 2),
-            "steering_wheel_step_deg_per_tick_max": round(float(sw_steps.max()), 2),
-            "collisions": [{"t_s": round(c[0] - snaps[0], 2), "with": c[1], "impulse": round(c[2], 1)}
-                           for c in collisions[:20]],
+            "steering_wheel_step_deg_per_tick_max": round(float(sw_steps.max()), 2) if len(sw_steps) else None,
+            "collisions": [{"t_s": round(c[0] - snaps[0], 2), "with": c[1], "impulse": round(c[2], 1),
+                            "ego_speed_mps": round(c[3], 2)} for c in collisions[:20]],
             "collision_count": len(collisions),
             "time_base_check": {
                 "camera_info_received": len(cam_stamps), "compared": len(offs),
                 "offset_to_nearest_tick_s_median": round(statistics.median(offs), 6) if offs else None,
                 "offset_abs_max_s": round(max(abs(o) for o in offs), 6) if offs else None}})
+        if a.scenario == "stopped_lead":
+            rep["stopped_lead"] = summarize_stopped_lead(timeline, collisions, snaps[0], a)
     finally:
         for act in actors:              # stop every sensor before anything is destroyed
             if act.type_id.startswith("sensor.") and hasattr(act, "stop"):
@@ -432,6 +550,8 @@ def main():
     out = pathlib.Path(a.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(rep, indent=2))
+    if timeline:
+        out.with_name(out.stem + "_timeline.json").write_text(json.dumps(timeline))
     g = rep["geometry"]
     pathlib.Path(a.params_out).write_text(
         "# ego_motion calibration for the simulated vehicle, written by tools/carla/sim_driver.py\n"
@@ -441,8 +561,33 @@ def main():
         f"    wheelbase_m: {g['wheelbase_m']:.3f}\n"
         f"    steering_ratio: {STEERING_RATIO}\n"
         "    steering_offset_rad: 0.0\n    wheel_delay_s: 0.0\n    imu_sign: 1.0\n")
-    print(json.dumps(rep, indent=2), flush=True)
+    print(json.dumps({k: v for k, v in rep.items() if k != "geometry"}, indent=2), flush=True)
     print(f"saved {out} and {a.params_out}")
+
+
+def summarize_stopped_lead(tl, collisions, t_start, a):
+    def first(cond):
+        return next((r for r in tl if cond(r)), None)
+
+    res = {"target_speed_mps": a.speed, "lead_distance_m": a.lead_distance}
+    for name, code in (("fcw", 2), ("partial_brake", 3), ("full_brake", 4)):
+        r = first(lambda r, c=code: r["state"] >= c)
+        res[name] = None if r is None else {"t_s": round(r["t"] - t_start, 2), "gap_m": r["gap"],
+                                            "speed_mps": r["v"], "ttc_s": round(r["ttc"], 2)}
+    brk = first(lambda r: r["a_req"] > 0)
+    res["speed_at_first_brake_request_mps"] = None if brk is None else brk["v"]
+    gaps = [r["gap"] for r in tl if r["gap"] is not None]
+    res["final_gap_m"] = gaps[-1] if gaps else None
+    res["min_gap_m"] = min(gaps) if gaps else None
+    res["collision"] = bool(collisions)
+    res["impact_speed_mps"] = round(collisions[0][3], 2) if collisions else None
+    after = [r for r in tl if brk is not None and r["t"] >= brk["t"]]
+    res["peak_decel_achieved_mps2"] = max((r["a_meas"] for r in after), default=None)
+    res["aeb_released_before_standstill"] = any(r["a_req"] == 0 and r["v"] > 0.3 for r in after)
+    delays = [r["cmd_delay"] for r in tl if r["cmd_delay"] is not None]
+    res["object_to_command_applied_delay_s_median_max"] = (
+        [round(statistics.median(delays), 3), round(max(delays), 3)] if delays else None)
+    return res
 
 
 if __name__ == "__main__":
