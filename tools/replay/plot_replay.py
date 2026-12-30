@@ -2,7 +2,8 @@
 
 Four panels on a shared time axis (each with its own single y-axis):
   1. ego speed                      - the AEB is off below 10 km/h
-  2. closest in-path time-to-collision, with the FCW / partial / full braking thresholds as bands
+  2. closest in-path time-to-collision, with the FCW / partial / full braking thresholds as bands;
+     stretches where the AEB is off (< 10 km/h) are greyed out, the marked minimum is the active one
   3. AEB state                      - OFF / STANDBY / FCW / PARTIAL / FULL as a colour strip
   4. confirmed tracks               - how many objects the tracker reported
 Reads the JSON written by check_aeb.py (series + summary); writes a PNG.
@@ -79,11 +80,25 @@ def main() -> None:
             seg_v.append(f["ttc"])
     if seg_t:
         ax.plot(seg_t, seg_v, color=SERIES, linewidth=2)
-    m = res.get("min_ttc_s")
+    k0 = 0                                          # grey out stretches where the AEB is off (< 10 km/h)
+    while k0 < len(ser):
+        if ser[k0]["state"] == 0:
+            k1 = k0
+            while k1 + 1 < len(ser) and ser[k1 + 1]["state"] == 0:
+                k1 += 1
+            t1 = ser[k1 + 1]["t"] if k1 + 1 < len(ser) else ser[k1]["t"] + 0.08
+            ax.axvspan(ser[k0]["t"], t1, color=STATE_COLORS[0], alpha=0.45, linewidth=0)
+            ax.text((ser[k0]["t"] + t1) / 2, TTC_MAX * 0.94, "AEB off (< 10 km/h):\nnot acted on", color=TEXT2,
+                    fontsize=7.5, ha="center", va="top")
+            k0 = k1 + 1
+        else:
+            k0 += 1
+    m = res.get("min_ttc_s")                        # closest TTC while the AEB was active (state >= standby)
     if m is not None and m <= TTC_MAX:
-        i = min(range(len(ser)), key=lambda k: ser[k]["ttc"] if ser[k]["ttc"] is not None else 1e9)
+        i = min((k for k in range(len(ser)) if ser[k]["state"] >= 1 and ser[k]["ttc"] is not None),
+                key=lambda k: ser[k]["ttc"])
         ax.plot([ser[i]["t"]], [m], "o", color=SERIES, markersize=8, markeredgecolor="white", markeredgewidth=2)
-        ax.annotate(f"closest {m:.1f} s", (ser[i]["t"], m), textcoords="offset points", xytext=(8, -12),
+        ax.annotate(f"closest while active {m:.1f} s", (ser[i]["t"], m), textcoords="offset points", xytext=(8, -12),
                     color=TEXT, fontsize=8)
     ax.set_ylim(0, TTC_MAX)
     style(ax, "Closest in-path TTC (s)\n(gap = nothing in path)")
@@ -111,7 +126,7 @@ def main() -> None:
         return f"{k} {word}" + ("" if k == 1 else "s")
 
     fig.suptitle(f"{args.name}: {n(res['fcw_activations'], 'warning')}, {n(res['brake_activations'], 'braking')}  |  "
-                 f"closest in-path TTC {('%.1f s' % m) if m is not None else 'none'}  |  "
+                 f"closest in-path TTC while active {('%.1f s' % m) if m is not None else 'none'}  |  "
                  f"C++ = Python in {res['frames'] - res['frames_with_mismatch']}/{res['frames']} frames",
                  color=TEXT, fontsize=11, x=0.06, ha="left", y=0.975)
     fig.text(0.06, 0.935, f"Whole C++ chain replay (camera + radar -> fusion TensorRT -> tracker -> AEB demo). "
