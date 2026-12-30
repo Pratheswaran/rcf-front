@@ -45,9 +45,10 @@ class AebNode : public rclcpp::Node {
         "/safety/degraded", rclcpp::QoS(10), [this](std_msgs::msg::Bool::ConstSharedPtr m) { degraded_ = m->data; });
     tracks_sub_ = create_subscription<TrackedObjectArray>(
         "/perception/tracks", rclcpp::QoS(20), [this](TrackedObjectArray::ConstSharedPtr m) { onTracks(*m); });
-    RCLCPP_INFO(get_logger(), "aeb_node (demo): FCW %.2f s, partial %.2f s, full %.2f s, path %s",
+    RCLCPP_INFO(get_logger(), "aeb_node (demo): FCW %.2f s, partial %.2f s, full %.2f s, path %s, oncoming %s",
                 aeb_.params().ttc_fcw, aeb_.params().ttc_partial, aeb_.params().ttc_full,
-                aeb_.params().curved_path ? "curved" : "straight");
+                aeb_.params().curved_path ? "curved" : "straight",
+                aeb_.params().ignore_oncoming ? "ignored" : "included");
   }
 
   ~AebNode() override {
@@ -74,6 +75,7 @@ class AebNode : public rclcpp::Node {
     p.release_s = declare_parameter("release_s", p.release_s);
     p.min_existence = declare_parameter("min_existence", p.min_existence);
     p.curved_path = declare_parameter("curved_path", p.curved_path);
+    p.ignore_oncoming = declare_parameter("ignore_oncoming", p.ignore_oncoming);
     return p;
   }
 

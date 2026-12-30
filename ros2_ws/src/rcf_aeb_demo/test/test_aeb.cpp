@@ -104,3 +104,14 @@ TEST(Aeb, ReleaseAfterThreatClears) {
   EXPECT_EQ(seq.front(), FCW);
   EXPECT_EQ(seq.back(), STANDBY);
 }
+
+TEST(Aeb, OncomingIgnoredByDefault) {
+  // oncoming car 20 m ahead in path at 8 m/s towards us, ego 7 m/s (same case as the Python test)
+  const Target oncoming{1, 20.0, 0.0, -8.0, 0.0, 4.5, 1.9, 0.9};
+  AebParams with;
+  with.ignore_oncoming = false;
+  EXPECT_LT(pathTtc(oncoming, 7.0, 0.0, with).ttc, 1.0);
+  EXPECT_TRUE(std::isinf(pathTtc(oncoming, 7.0, 0.0, AebParams{}).ttc));
+  const Target stopped{2, 20.0, 0.0, -1.0, 0.0, 4.5, 1.9, 0.9};
+  EXPECT_LT(pathTtc(stopped, 7.0, 0.0, AebParams{}).ttc, 2.6);
+}

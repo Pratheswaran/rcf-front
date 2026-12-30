@@ -11,7 +11,9 @@ Per frame:
 2. Time-to-collision along the path: gap = x - length/2 - ego_front_x, closing speed from the relative
    velocity in the rotating ego frame, rel_vx = vx - v_ego + yaw_rate * y; required deceleration to
    avoid it if the object keeps its speed, a_req = rel_vx^2 / (2 gap).
-3. Critical target = in-path object with existence >= min_existence and the smallest TTC.
+3. Critical target = in-path object with existence >= min_existence and the smallest TTC. Oncoming objects
+   (ground velocity towards the ego faster than 2 m/s) are ignored: head-on is out of scope (FMVSS 127 tests
+   lead-vehicle and pedestrian scenarios; production treats head-on / turn-across-path as separate functions).
 4. Staged state machine OFF / STANDBY / FCW / PARTIAL_BRAKE / FULL_BRAKE: escalate when the TTC is below
    the stage threshold for confirm_s (filters one-frame ghosts); de-escalate when it is above threshold +
    hysteresis_s for release_s; full braking is latched until the ego stops or no target is in path for
@@ -49,9 +51,10 @@ class AebParams:
     # if its predicted lateral position when it reaches the ego front is inside the corridor (crossing objects
     # that leave the path in time are ignored, objects cutting in are included)
     lateral_prediction: bool = False
-    # offline-only variant: ignore oncoming objects (ground velocity towards the ego faster than oncoming_speed).
-    # Trade-off: no reaction to head-on threats; production systems treat head-on / turn-across-path separately.
-    ignore_oncoming: bool = False
+    # ignore oncoming objects (ground velocity towards the ego faster than oncoming_speed). Default on since the
+    # Week 10 campaign (2 of 3 nuisance activations were oncoming cars reached by the curved path); in scope of
+    # FMVSS 127 (lead-vehicle and pedestrian scenarios). Trade-off: no reaction to head-on threats.
+    ignore_oncoming: bool = True
     oncoming_speed: float = 2.0      # m/s
 
 

@@ -10,7 +10,7 @@ uint8 FULL_BRAKE = 4
 std_msgs/Header header             # stamp = tracks stamp, frame_id = base_link
 uint8 state
 bool degraded                      # from the safety monitor: new escalations capped at FCW
-uint32 target_track_id             # critical in-path target, 0 = none
+uint32 target_track_id             # critical in-path target (oncoming objects ignored), 0 = none
 float32 time_to_collision          # s along the ego path, +inf if none
 float32 required_deceleration      # m/s^2 to avoid the target if it keeps its speed
 float32 requested_deceleration     # m/s^2 commanded (0, partial or full)

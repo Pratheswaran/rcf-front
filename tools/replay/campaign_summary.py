@@ -2,7 +2,8 @@
 
 For every scene folder written by run_campaign.sh it reads the AEB and tracker checks (C++ vs Python) and the
 per-frame AEB inputs, and counts warnings (FCW) and brakings (rising edges) per hour of driving above the
-AEB's minimum speed. Besides the deployed configuration (curved path, recorded from the C++ node), variants
+AEB's minimum speed. Besides the campaign configuration (curved path, oncoming included, recorded from the
+C++ node; the node now ignores oncoming objects by default), variants
 are re-run offline with the Python reference on the same tracks - valid because the node and the reference
 were shown identical frame by frame on every scene:
     straight   straight-ahead corridor instead of the curved ego path
@@ -28,12 +29,13 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "perception"))
 from rcf.aeb import FCW, PARTIAL_BRAKE, Aeb, AebParams, Target  # noqa: E402
 
-VARIANTS = {
-    "curved (deployed)": AebParams(),
-    "straight path": AebParams(curved_path=False),
-    "no confirmation timer": AebParams(confirm_s=0.0),
-    "lateral prediction (offline)": AebParams(lateral_prediction=True),
-    "ignore oncoming (offline)": AebParams(ignore_oncoming=True),
+BASE = "curved (campaign node)"
+VARIANTS = {   # all relative to the node recorded in the campaign (curved path, oncoming objects included)
+    BASE: AebParams(ignore_oncoming=False),
+    "straight path": AebParams(curved_path=False, ignore_oncoming=False),
+    "no confirmation timer": AebParams(confirm_s=0.0, ignore_oncoming=False),
+    "lateral prediction (offline)": AebParams(lateral_prediction=True, ignore_oncoming=False),
+    "curved + ignore oncoming (new default)": AebParams(ignore_oncoming=True),
 }
 
 
@@ -90,8 +92,8 @@ def main() -> None:
         active_s += sum(dt for f, dt in zip(ser, dts) if f["ego_speed"] >= min_speed)
         recorded = [f["state"] for f in ser]
         for name, params in VARIANTS.items():
-            states = recorded if name == "curved (deployed)" else rerun(ser, params)
-            if name == "curved (deployed)":
+            states = recorded if name == BASE else rerun(ser, params)
+            if name == BASE:
                 sanity_mismatch += sum(a != b for a, b in zip(rerun(ser, params), recorded))
             fcw, brake = episodes(states, times)
             res[name]["fcw"] += len(fcw)
@@ -150,7 +152,7 @@ def main() -> None:
     fig.suptitle(f"AEB demo on {len(scenes)} real drives without collisions: {active_s / 60:.0f} min above "
                  f"{min_speed * 3.6:.0f} km/h, camera {summary['camera_rate_hz_median']:.0f} Hz", color=TEXT, fontsize=11,
                  x=0.02, ha="left", y=1.06)
-    fig.text(0.02, -0.04, "Deployed = recorded from the C++ chain (identical to Python on every frame); other variants "
+    fig.text(0.02, -0.04, "Campaign node = recorded from the C++ chain (identical to Python on every frame); other variants "
              "re-run offline on the same tracks. (n) = number of activations.", color=TEXT2, fontsize=7.5)
     fig.savefig(root / "summary.png", dpi=130, bbox_inches="tight")
     print(f"wrote {root / 'summary.md'}, {root / 'summary.png'}")

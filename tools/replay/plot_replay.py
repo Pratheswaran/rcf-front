@@ -180,8 +180,10 @@ def pick_moments(ser):
     return picks, crit
 
 
-VARIANTS = {"straight": dict(curved_path=False), "no_confirm": dict(confirm_s=0.0),
-            "lateral": dict(lateral_prediction=True), "no_oncoming": dict(ignore_oncoming=True)}
+VARIANTS = {"straight": dict(curved_path=False, ignore_oncoming=False),
+            "no_confirm": dict(confirm_s=0.0, ignore_oncoming=False),
+            "lateral": dict(lateral_prediction=True, ignore_oncoming=False),
+            "no_oncoming": dict(ignore_oncoming=True), "with_oncoming": dict(ignore_oncoming=False)}
 
 
 def apply_variant(res, name):

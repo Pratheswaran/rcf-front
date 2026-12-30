@@ -26,6 +26,11 @@ struct AebParams {
   double corridor_half_width = 1.0;  // m
   bool curved_path = true;
   double min_speed_for_curvature = 1.0;
+  // ignore oncoming objects (ground velocity towards the ego faster than oncoming_speed): head-on is out of scope
+  // (FMVSS 127: lead-vehicle and pedestrian scenarios). Week 10 campaign: 2 of 3 nuisance activations were oncoming
+  // cars reached by the curved path. Trade-off: no reaction to head-on threats.
+  bool ignore_oncoming = true;
+  double oncoming_speed = 2.0;   // m/s
 };
 
 struct Target {

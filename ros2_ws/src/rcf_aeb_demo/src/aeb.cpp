@@ -10,6 +10,7 @@ constexpr double kInf = std::numeric_limits<double>::infinity();
 }
 
 PathTtc pathTtc(const Target& t, double ego_v, double ego_w, const AebParams& p) {
+  if (p.ignore_oncoming && t.vx < -p.oncoming_speed) return {kInf, 0.0};
   const double kappa = (p.curved_path && ego_v > p.min_speed_for_curvature) ? ego_w / ego_v : 0.0;
   const double lateral = t.y - 0.5 * kappa * t.x * t.x;
   const double gap = t.x - 0.5 * t.length - p.ego_front_x;

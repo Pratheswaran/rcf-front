@@ -77,7 +77,8 @@ times. Rates are those of the nuScenes recordings used for replay.
      - rcf_msgs/AebCommand
      - AEB demo -> (demo output)
      - per image
-     - state OFF/STANDBY/FCW/PARTIAL_BRAKE/FULL_BRAKE, critical track, TTC along the curved ego path,
+     - state OFF/STANDBY/FCW/PARTIAL_BRAKE/FULL_BRAKE, critical track (oncoming objects > 2 m/s ignored),
+       TTC along the curved ego path,
        required and requested deceleration, ego twist used. Demonstration consumer, not a production AEB
 
 Latency budget (node processing, p99): ego_motion 2 ms, radar_preproc 5 ms, fusion_trt 30 ms, tracker 5 ms, aeb_demo 1 ms;
