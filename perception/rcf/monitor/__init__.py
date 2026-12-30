@@ -61,9 +61,11 @@ DEFAULT_THRESHOLDS = load_thresholds()
 
 def camera_health(image: np.ndarray, thr: Thresholds = Thresholds(), tiles=(8, 14)) -> dict:
     """image (3, H, W) uint8 -> health metrics."""
-    g = image.astype(np.float32).mean(axis=0)
+    # 4x4 block mean of the channel mean (suppresses pixel noise), from exact integer block sums divided once:
+    # bit-identical in the C++ port (rcf_safety_monitor), so blocks exactly at the 20 / 250 limits cannot flip
+    g = image.astype(np.int64).sum(axis=0)
     H, W = (g.shape[0] // 4) * 4, (g.shape[1] // 4) * 4
-    grey = g[:H, :W].reshape(H // 4, 4, W // 4, 4).mean(axis=(1, 3))   # 4x4 block mean: suppresses pixel noise
+    grey = g[:H, :W].reshape(H // 4, 4, W // 4, 4).sum(axis=(1, 3)) / 48.0
     h, w = grey.shape
     th, tw = h // tiles[0], w // tiles[1]
     t = grey[:th * tiles[0], :tw * tiles[1]].reshape(tiles[0], th, tiles[1], tw)

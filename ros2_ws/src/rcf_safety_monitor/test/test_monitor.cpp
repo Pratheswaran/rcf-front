@@ -1,0 +1,166 @@
+// Golden-file equivalence of the C++ monitor core with the Python reference rcf.monitor
+// (tools/golden/make_monitor_golden.py): synthetic patterns re-created here from the same integer formulas
+// (committed, CI) and real validation images (nuScenes-derived, git-ignored, run when present).
+#include <gtest/gtest.h>
+
+#include <cmath>
+#include <cstdint>
+#include <fstream>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include "rcf_safety_monitor/monitor.hpp"
+
+using namespace rcf::monitor;
+
+namespace {
+constexpr int W = 800, H = 448;
+
+std::vector<std::uint32_t> lcg(size_t n, std::uint64_t seed) {
+  std::vector<std::uint32_t> out(n);
+  std::uint64_t s = seed;
+  for (size_t i = 0; i < n; ++i) {
+    s = (s * 1103515245ULL + 12345ULL) & 0x7FFFFFFFULL;
+    out[i] = static_cast<std::uint32_t>((s >> 16) & 255);
+  }
+  return out;
+}
+
+// Mirror of make_monitor_golden.pattern(): interleaved RGB
+std::vector<std::uint8_t> makePattern(int pid) {
+  std::vector<std::uint8_t> img(static_cast<size_t>(W) * H * 3);
+  for (int c = 0; c < 3; ++c) {
+    std::vector<std::uint32_t> noise, blk;
+    if (pid == 2) noise = lcg(static_cast<size_t>(W) * H, 7 + static_cast<std::uint64_t>(c));
+    if (pid == 6) blk = lcg(static_cast<size_t>(H / 40 + 1) * (W / 40 + 1), 13 + static_cast<std::uint64_t>(c));
+    if (pid == 9) noise = lcg(static_cast<size_t>(W) * H, 23 + static_cast<std::uint64_t>(c));
+    for (int y = 0; y < H; ++y) {
+      for (int x = 0; x < W; ++x) {
+        long v = 0;
+        const long chk = ((x / 16 + y / 16) % 2);
+        switch (pid) {
+          case 0: v = (static_cast<long>(x) * 255 / (W - 1) + 20 * c) % 256; break;
+          case 1: v = chk * 200 + 20 + 10 * c; break;
+          case 2: v = noise[static_cast<size_t>(y) * W + static_cast<size_t>(x)]; break;
+          case 3: v = 0; break;
+          case 4: v = 252; break;
+          case 5: v = chk * 12; break;
+          case 6: v = blk[static_cast<size_t>(y / 40) * (W / 40 + 1) + static_cast<size_t>(x / 40)]; break;
+          case 7: v = chk * 155 + 100; break;
+          case 8: v = x < 640 ? 128 : chk * 200 + 20; break;
+          case 9: {   // many blocks exactly at the 20 / 250 limits (tie handling)
+            const long n = noise[static_cast<size_t>(y) * W + static_cast<size_t>(x)];
+            v = (n % 2 == 0) ? 20 : n % 40;
+            if (y >= 200 && x >= 400) v = (n % 3 == 0) ? 250 : 245 + n % 11;
+            break;
+          }
+          default: break;
+        }
+        img[(static_cast<size_t>(y) * W + static_cast<size_t>(x)) * 3 + static_cast<size_t>(c)] = static_cast<std::uint8_t>(v);
+      }
+    }
+  }
+  return img;
+}
+
+struct Golden {
+  Thresholds thr;
+  struct Case {
+    std::string name, source;
+    int radar_points;
+    double m[6];
+    int mode, cam_lost, rad_lost, reasons;
+  };
+  std::vector<Case> cases;
+  struct Frame {
+    int cam_lost, rad_lost, mode, active;
+  };
+  std::vector<Frame> sm;
+};
+
+bool load(const std::string& path, Golden& g) {
+  std::ifstream f(path);
+  if (!f) return false;
+  std::string tag, ver;
+  int n;
+  f >> tag >> ver >> n;
+  f >> tag >> g.thr.cam_lost_std >> g.thr.cam_featureless_frac >> g.thr.cam_tile_std >> g.thr.cam_dark_frac >>
+      g.thr.cam_saturated_frac >> g.thr.cam_sharpness >> g.thr.radar_lost_points;
+  for (int i = 0; i < n; ++i) {
+    Golden::Case c;
+    f >> tag >> c.name >> c.source >> c.radar_points;
+    f >> tag;
+    for (double& v : c.m) f >> v;
+    f >> tag >> c.mode >> c.cam_lost >> c.rad_lost >> c.reasons;
+    g.cases.push_back(c);
+  }
+  int frames = 0;
+  if (f >> tag >> frames && tag == "sm") {
+    for (int i = 0; i < frames; ++i) {
+      Golden::Frame fr;
+      f >> fr.cam_lost >> fr.rad_lost >> fr.mode >> fr.active;
+      g.sm.push_back(fr);
+    }
+  }
+  return true;
+}
+
+void checkCases(const Golden& g, const std::string& dir) {
+  double worst_rel = 0.0;
+  for (const auto& c : g.cases) {
+    std::vector<std::uint8_t> img;
+    if (c.source.rfind("pattern:", 0) == 0) {
+      img = makePattern(std::stoi(c.source.substr(8)));
+    } else {
+      std::ifstream bin(dir + "/" + c.source.substr(5), std::ios::binary);
+      ASSERT_TRUE(bin) << c.source;
+      img.assign(std::istreambuf_iterator<char>(bin), {});
+      ASSERT_EQ(img.size(), static_cast<size_t>(W) * H * 3) << c.source;
+    }
+    const Assessment a = assess(img.data(), W, H, c.radar_points, g.thr);
+    const double got[6] = {a.camera.std, a.camera.mean, a.camera.dark_frac, a.camera.saturated_frac,
+                           a.camera.featureless_frac, a.camera.sharpness};
+    for (int k = 0; k < 6; ++k) {
+      const double rel = std::fabs(got[k] - c.m[k]) / std::max(1.0, std::fabs(c.m[k]));
+      worst_rel = std::max(worst_rel, rel);
+      EXPECT_LT(rel, 1e-9) << c.name << " metric " << k << " got " << got[k] << " want " << c.m[k];
+    }
+    EXPECT_EQ(a.mode, c.mode) << c.name;
+    EXPECT_EQ(a.camera_lost, c.cam_lost != 0) << c.name;
+    EXPECT_EQ(a.radar_lost, c.rad_lost != 0) << c.name;
+    EXPECT_EQ(a.reasons, c.reasons) << c.name;
+  }
+  std::printf("[ golden   ] %zu image cases, worst relative metric difference %.3g\n", g.cases.size(), worst_rel);
+}
+}  // namespace
+
+TEST(Monitor, MatchesPythonSynthetic) {
+  Golden g;
+  ASSERT_TRUE(load(std::string(GOLDEN_DIR) + "/monitor_synthetic.txt", g));
+  checkCases(g, GOLDEN_DIR);
+  ModeStateMachine sm;
+  int mism = 0;
+  for (size_t i = 0; i < g.sm.size(); ++i) {
+    const auto& fr = g.sm[i];
+    const Mode got = sm.step(fr.cam_lost != 0, fr.rad_lost != 0, static_cast<Mode>(fr.mode));
+    mism += got != fr.active;
+    EXPECT_EQ(got, fr.active) << "state machine frame " << i;
+  }
+  std::printf("[ golden   ] state machine: %zu frames, %d mismatches\n", g.sm.size(), mism);
+}
+
+TEST(Monitor, MatchesPythonNuScenes) {
+  Golden g;
+  if (!load(std::string(GOLDEN_DIR) + "/monitor_nuscenes.txt", g)) GTEST_SKIP() << "no nuScenes golden file (git-ignored)";
+  checkCases(g, GOLDEN_DIR);
+}
+
+TEST(Monitor, DebounceAndRecovery) {
+  ModeStateMachine sm;   // enter after 2 lost frames, recover after 5 healthy frames
+  EXPECT_EQ(sm.step(true, false, FALLBACK_RADAR), NOMINAL);           // 1 lost frame: not yet
+  EXPECT_EQ(sm.step(true, false, FALLBACK_RADAR), FALLBACK_RADAR);    // 2: fallback
+  for (int i = 0; i < 4; ++i) EXPECT_EQ(sm.step(false, false, NOMINAL), FALLBACK_RADAR);   // held
+  EXPECT_EQ(sm.step(false, false, NOMINAL), NOMINAL);                 // 5th healthy frame: recovered
+  EXPECT_EQ(sm.step(false, false, DEGRADED), DEGRADED);               // partial degradation passes at once
+}
