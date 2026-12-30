@@ -77,3 +77,13 @@ def test_lateral_prediction_variant_crossing_pedestrian():
     cutting_in = Target(2, 10.0, -2.5, 0.0, 1.5, 0.7, 0.7, 0.9)
     assert math.isinf(path_ttc(cutting_in, 3.6, 0.0, AebParams())[0])
     assert path_ttc(cutting_in, 3.6, 0.0, AebParams(lateral_prediction=True))[0] < 2.6
+
+
+def test_ignore_oncoming_variant():
+    # oncoming car 20 m ahead in path at 8 m/s towards us, ego 7 m/s: TTC ~0.9 s, ignored by the variant
+    oncoming = Target(1, 20.0, 0.0, -8.0, 0.0, 4.5, 1.9, 0.9)
+    assert path_ttc(oncoming, 7.0, 0.0, AebParams())[0] < 1.0
+    assert math.isinf(path_ttc(oncoming, 7.0, 0.0, AebParams(ignore_oncoming=True))[0])
+    # a stopped or slowly reversing car is still a target
+    stopped = Target(2, 20.0, 0.0, -1.0, 0.0, 4.5, 1.9, 0.9)
+    assert path_ttc(stopped, 7.0, 0.0, AebParams(ignore_oncoming=True))[0] < 2.6

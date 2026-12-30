@@ -11,6 +11,8 @@ Below, on a shared time axis (each panel with its own single y-axis), with the m
      stretches where the AEB is off (< 10 km/h) are greyed out, the marked minimum is the active one
   3. AEB state                      - OFF / STANDBY / FCW / PARTIAL / FULL as a colour strip
   4. confirmed tracks               - how many objects the tracker reported
+--variant re-runs the AEB decision offline with the Python reference on the recorded tracks (straight,
+no_confirm, lateral, no_oncoming), to see what another configuration would have done on the same drive.
 Reads the JSON written by check_aeb.py (series + summary); writes a PNG. Camera images are nuScenes data
 (CC BY-NC-SA): the figure stays under outputs/ and is not committed.
 
@@ -178,6 +180,32 @@ def pick_moments(ser):
     return picks, crit
 
 
+VARIANTS = {"straight": dict(curved_path=False), "no_confirm": dict(confirm_s=0.0),
+            "lateral": dict(lateral_prediction=True), "no_oncoming": dict(ignore_oncoming=True)}
+
+
+def apply_variant(res, name):
+    """Recompute state, target and TTC per frame with an AEB variant (Python reference, same inputs)."""
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "perception"))
+    from rcf.aeb import FCW, PARTIAL_BRAKE, STATE_NAMES, Aeb, AebParams, Target
+    aeb = Aeb(AebParams(**VARIANTS[name]))
+    per, fcw, brake, prev, min_ttc = [0] * 5, 0, 0, 0, math.inf
+    for f in res["series"]:
+        c = aeb.step(f["t_abs"], f["ego_speed"], f["ego_yaw_rate"], [Target(int(o[0]), *o[1:]) for o in f["objs"]],
+                     f["degraded"])
+        f["state"], f["target"], f["ttc"] = c.state, c.target_id, None if math.isinf(c.ttc) else c.ttc
+        per[c.state] += 1
+        fcw += c.state == FCW and prev < FCW
+        brake += c.state >= PARTIAL_BRAKE and prev < PARTIAL_BRAKE
+        prev = c.state
+        if c.state >= 1:
+            min_ttc = min(min_ttc, c.ttc)
+    res.update(frames_per_state=dict(zip(STATE_NAMES, per)), fcw_activations=fcw, brake_activations=brake,
+               min_ttc_s=None if math.isinf(min_ttc) else min_ttc)
+    return res
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--check", default="outputs/replay/aeb_check.json")
@@ -185,8 +213,12 @@ def main() -> None:
     ap.add_argument("--bag", default=None, help="the replayed recording, for the camera row (optional)")
     ap.add_argument("--out", default=None)
     ap.add_argument("--ttc-thresholds", default="2.6,1.6,1.0")
+    ap.add_argument("--variant", choices=sorted(VARIANTS), default=None,
+                    help="re-run the AEB offline with this variant (default: the deployed C++ decisions)")
     args = ap.parse_args()
     res = json.loads(Path(args.check).read_text())
+    if args.variant:
+        res = apply_variant(res, args.variant)
     ser = res["series"]
     t = [f["t"] for f in ser]
     fcw, partial, full = (float(x) for x in args.ttc_thresholds.split(","))
@@ -301,7 +333,8 @@ def main() -> None:
 
     fig.suptitle(f"{args.name}: {n(res['fcw_activations'], 'warning')}, {n(res['brake_activations'], 'braking')}  |  "
                  f"closest in-path TTC while active {('%.1f s' % m) if m is not None else 'none'}  |  "
-                 f"C++ = Python in {res['frames'] - res['frames_with_mismatch']}/{res['frames']} frames",
+                 + (f"OFFLINE VARIANT '{args.variant}' (Python re-run on the recorded tracks)" if args.variant else
+                    f"C++ = Python in {res['frames'] - res['frames_with_mismatch']}/{res['frames']} frames"),
                  color=TEXT, fontsize=11, x=0.06, ha="left", y=0.968 if cam else 0.975)
     fig.text(0.06, 0.952 if cam else 0.935,
              f"Whole C++ chain replay (camera + radar -> fusion TensorRT -> tracker -> AEB demo). "
@@ -310,7 +343,8 @@ def main() -> None:
              + ("\nCamera: boxes are the tracked objects the AEB received (drawn 1.6 m tall at their near face); "
                 "red = AEB target. The moment marked in red is the most critical one." if cam else ""),
              color=TEXT2, fontsize=7.5, ha="left", va="top" if cam else "baseline")
-    out = Path(args.out or Path(args.check).parent / f"{args.name}_timeline.png")
+    suffix = f"_{args.variant}" if args.variant else ""
+    out = Path(args.out or Path(args.check).parent / f"{args.name}{suffix}_timeline.png")
     fig.savefig(out, dpi=130, bbox_inches="tight")
     print(f"wrote {out}")
 

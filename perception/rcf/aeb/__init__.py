@@ -49,6 +49,10 @@ class AebParams:
     # if its predicted lateral position when it reaches the ego front is inside the corridor (crossing objects
     # that leave the path in time are ignored, objects cutting in are included)
     lateral_prediction: bool = False
+    # offline-only variant: ignore oncoming objects (ground velocity towards the ego faster than oncoming_speed).
+    # Trade-off: no reaction to head-on threats; production systems treat head-on / turn-across-path separately.
+    ignore_oncoming: bool = False
+    oncoming_speed: float = 2.0      # m/s
 
 
 @dataclass
@@ -74,6 +78,8 @@ class Command:
 
 def path_ttc(t: Target, ego_v: float, ego_w: float, p: AebParams):
     """(ttc, required deceleration) of one object along the ego path; (inf, 0) if not in path or not closing."""
+    if p.ignore_oncoming and t.vx < -p.oncoming_speed:
+        return math.inf, 0.0
     kappa = ego_w / ego_v if p.curved_path and ego_v > p.min_speed_for_curvature else 0.0
     lateral = t.y - 0.5 * kappa * t.x * t.x
     gap = t.x - 0.5 * t.length - p.ego_front_x
