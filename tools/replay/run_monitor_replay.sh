@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Replay a recording through ego_motion_node -> radar_preproc_node (reference = camera) -> safety_monitor_node and
+# check every frame against the Python monitor (no GPU needed):
+#   bash tools/replay/run_monitor_replay.sh [bag] [rate]
+# Extra node parameters via MONITOR_ARGS, e.g. MONITOR_ARGS="-p camera_timeout_s:=0.75" for 2 Hz keyframe bags.
+set -eo pipefail
+BAG=${1:-outputs/mcap/scene-0061}
+RATE=${2:-1.0}
+OUT=${OUT:-outputs/replay/monitor_check.json}
+export ROS_LOCALHOST_ONLY=1
+export ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-42}
+source /opt/ros/humble/setup.bash
+source ros2_ws/install/setup.bash
+
+ros2_ws/install/rcf_ego_motion/lib/rcf_ego_motion/ego_motion_node &
+EGO=$!
+ros2_ws/install/rcf_radar_preproc/lib/rcf_radar_preproc/radar_preproc_node --ros-args -p reference:=camera &
+RADAR=$!
+# shellcheck disable=SC2086
+ros2_ws/install/rcf_safety_monitor/lib/rcf_safety_monitor/safety_monitor_node --ros-args \
+  --params-file ros2_ws/src/rcf_safety_monitor/config/thresholds.yaml ${MONITOR_ARGS} &
+MON=$!
+set +e
+python tools/replay/check_monitor.py --bag "$BAG" --out "$OUT" &
+CHECK=$!
+sleep 2
+python tools/replay/replay_mcap.py --bag "$BAG" --rate "$RATE" \
+  --topics /vehicle/wheel_speeds /vehicle/imu /vehicle/steering /radar/front/points \
+           /camera/front/camera_info /camera/front/image/compressed /tf
+wait $CHECK
+STATUS=$?
+for P in $MON $RADAR $EGO; do kill -TERM $P 2>/dev/null || true; done
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  kill -0 $MON 2>/dev/null || kill -0 $RADAR 2>/dev/null || kill -0 $EGO 2>/dev/null || break
+  sleep 0.3
+done
+kill -9 $MON $RADAR $EGO 2>/dev/null || true
+echo "replay finished"
+exit $STATUS
