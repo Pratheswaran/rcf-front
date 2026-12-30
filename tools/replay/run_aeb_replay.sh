@@ -43,4 +43,5 @@ for _ in 1 2 3 4 5 6 7 8 9 10; do
 done
 kill -9 $AEB $TRACKER $FUSION $RADAR $EGO 2>/dev/null || true
 echo "replay finished (tracker check $ST, aeb check $SA)"
+python tools/replay/plot_replay.py --check outputs/replay/aeb_check.json --name "$(basename "$BAG")" || true
 [ $ST -eq 0 ] && [ $SA -eq 0 ]

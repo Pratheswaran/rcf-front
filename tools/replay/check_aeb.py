@@ -2,7 +2,7 @@
 (perception/rcf/aeb) run on the same tracks and the ego twist each command reports (Week 10).
 
 Every frame must give the same state and critical target; TTC and decelerations within float32 precision.
-Also reported: frames per state and activation counts (rising edges into FCW / braking), the first numbers
+Per-frame series (speed, TTC, state, tracks) go into the JSON for plot_replay.py. Also reported: frames per state and activation counts (rising edges into FCW / braking), the first numbers
 for false activations on nominal driving (a real drive without a collision should not brake).
 
 Example (inside the dev container; normally started by run_aeb_replay.sh):
@@ -74,6 +74,7 @@ def main() -> None:
     fcw_events = brake_events = 0
     prev = 0
     min_ttc, max_areq = math.inf, 0.0
+    series = []                       # per frame, for tools/replay/plot_replay.py
     for s in stamps:
         c = cmds[s]
         targets = [Target(o.track_id, o.position.x, o.position.y, o.velocity.x, o.velocity.y, o.size.x, o.size.y,
@@ -92,6 +93,9 @@ def main() -> None:
         if e.state >= PARTIAL_BRAKE and prev < PARTIAL_BRAKE:
             brake_events += 1
         prev = e.state
+        series.append({"t": (s - stamps[0]) * 1e-9, "ego_speed": float(c.ego_speed), "state": e.state,
+                       "ttc": None if math.isinf(e.ttc) else e.ttc, "required_decel": e.required_decel,
+                       "target": e.target_id, "tracks": len(trks[s].objects)})
         if e.state >= 1:
             min_ttc = min(min_ttc, e.ttc)
         if e.target_id:
@@ -100,7 +104,7 @@ def main() -> None:
     res = {"frames": len(stamps), "frames_with_mismatch": mismatch, "first_mismatch": first,
            "frames_per_state": dict(zip(STATE_NAMES, per_state)), "fcw_activations": fcw_events,
            "brake_activations": brake_events, "min_ttc_s": None if math.isinf(min_ttc) else min_ttc,
-           "max_required_decel": max_areq, "pass": ok}
+           "max_required_decel": max_areq, "pass": ok, "series": series}
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
     Path(args.out).write_text(json.dumps(res, indent=2))
     print(f"frames {len(stamps)}, frames with mismatch {mismatch}")
