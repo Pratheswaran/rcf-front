@@ -93,7 +93,7 @@ def main() -> None:
         if e.state >= PARTIAL_BRAKE and prev < PARTIAL_BRAKE:
             brake_events += 1
         prev = e.state
-        series.append({"t": (s - stamps[0]) * 1e-9, "t_abs": s * 1e-9, "ego_speed": float(c.ego_speed),
+        series.append({"t": (s - stamps[0]) * 1e-9, "t_abs": s * 1e-9, "stamp_ns": s, "ego_speed": float(c.ego_speed),
                        "ego_yaw_rate": float(c.ego_yaw_rate), "degraded": bool(c.degraded), "state": e.state,
                        "ttc": None if math.isinf(e.ttc) else e.ttc, "required_decel": e.required_decel,
                        "target": e.target_id, "tracks": len(trks[s].objects),

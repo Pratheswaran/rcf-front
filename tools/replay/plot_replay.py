@@ -60,10 +60,13 @@ def quat_matrix(x, y, z, w):
                      [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]])
 
 
-def load_camera(bag: Path, stamps_ns):
-    """JPEGs at the given camera stamps, intrinsics K and the camera mounting (R, t: base_link from camera)."""
+def load_camera(bag: Path, stamps_ns, tol_ns=5_000_000):
+    """JPEGs nearest to the given camera stamps (within tol_ns), intrinsics K and the camera mounting
+    (R, t: base_link from camera). Matching is by nearest stamp: a stamp stored as float seconds loses
+    ~100 ns of precision, so exact equality would miss every frame."""
     from rosbags.highlevel import AnyReader
-    want, images, K, mount = set(stamps_ns), {}, None, None
+    want = list(stamps_ns)
+    best, K, mount = {w: (tol_ns + 1, None) for w in want}, None, None
     with AnyReader([bag]) as reader:
         conns = [c for c in reader.connections
                  if c.topic in ("/camera/front/image/compressed", "/camera/front/camera_info", "/tf")]
@@ -82,8 +85,11 @@ def load_camera(bag: Path, stamps_ns):
                 K = np.array(m.k, float).reshape(3, 3)
             else:
                 ns = int(m.header.stamp.sec) * 1_000_000_000 + int(m.header.stamp.nanosec)
-                if ns in want:
-                    images[ns] = bytes(m.data)
+                for w in want:
+                    d = abs(ns - w)
+                    if d < best[w][0]:
+                        best[w] = (d, bytes(m.data))
+    images = {w: b for w, (d, b) in best.items() if b is not None}
     return images, K, mount
 
 
@@ -189,7 +195,8 @@ def main() -> None:
     letters = "ABCD"[:len(picks)]
     cam = None
     if args.bag and Path(args.bag).exists() and "t_abs" in ser[0]:
-        stamps = {k: int(round(ser[k]["t_abs"] * 1e9)) for k in picks}
+        stamps = {k: int(ser[k]["stamp_ns"]) if "stamp_ns" in ser[k] else int(round(ser[k]["t_abs"] * 1e9))
+                  for k in picks}
         try:
             images, K, mount = load_camera(Path(args.bag), stamps.values())
             if K is not None and mount is not None and all(s in images for s in stamps.values()):
