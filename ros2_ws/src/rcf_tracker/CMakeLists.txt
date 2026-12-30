@@ -11,7 +11,7 @@ set(RCF_WARNINGS -Wall -Wextra -Wpedantic -Wconversion -Werror)
 find_package(Eigen3 3.3 REQUIRED NO_MODULE)
 
 # Core tracker: plain C++17 + Eigen, no ROS dependency (portable, unit-testable, built in CI)
-add_library(rcf_tracker_core src/ukf.cpp src/hungarian.cpp src/tracker.cpp)
+add_library(rcf_tracker_core src/ukf.cpp src/hungarian.cpp src/tracker.cpp src/frames.cpp)
 target_include_directories(rcf_tracker_core PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>)
@@ -21,6 +21,17 @@ set_target_properties(rcf_tracker_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 find_package(ament_cmake QUIET)
 if(ament_cmake_FOUND)
+  find_package(rclcpp REQUIRED)
+  find_package(geometry_msgs REQUIRED)
+  find_package(nav_msgs REQUIRED)
+  find_package(rcf_msgs REQUIRED)
+  find_package(rcf_radar_preproc REQUIRED)
+  add_executable(tracker_node src/tracker_node.cpp)
+  target_link_libraries(tracker_node rcf_tracker_core)
+  ament_target_dependencies(tracker_node rclcpp geometry_msgs nav_msgs rcf_msgs rcf_radar_preproc)
+  target_compile_options(tracker_node PRIVATE -Wall -Wextra -Wpedantic)
+  install(TARGETS tracker_node DESTINATION lib/${PROJECT_NAME})
+
   install(DIRECTORY include/ DESTINATION include)
   install(TARGETS rcf_tracker_core EXPORT export_rcf_tracker
           ARCHIVE DESTINATION lib LIBRARY DESTINATION lib RUNTIME DESTINATION bin)

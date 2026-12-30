@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "rcf_tracker/frames.hpp"
 #include "rcf_tracker/hungarian.hpp"
 #include "rcf_tracker/tracker.hpp"
 
@@ -127,4 +128,29 @@ TEST(Tracker, TimeToCollision) {
   EXPECT_DOUBLE_EQ(rcf::track::timeToCollision(23.4, 0.0, -10.0, 4.0, 1.8), (23.4 - 2.0 - 3.4) / 10.0);
   EXPECT_TRUE(std::isinf(rcf::track::timeToCollision(23.4, 0.0, 2.0, 4.0, 1.8)));
   EXPECT_TRUE(std::isinf(rcf::track::timeToCollision(23.4, 5.0, -10.0, 4.0, 1.8)));
+}
+
+// base_link <-> world round trip and time-to-collision in the ego frame (tracker_node output).
+TEST(Tracker, FramesAndTimeToCollision) {
+  using rcf::track::EgoPose;
+  const EgoPose pose{12.0, -3.0, 0.7};
+  // stationary car 20 m ahead in base_link, ego at 10 m/s straight
+  Det d{20.0, 0.0, 0.0, 0.0, 0, 0.9, 0.04, 0.25};
+  const Det w = rcf::track::detToWorld(d, pose);
+  rcf::track::Track tr(w, 0.0, 7);
+  const auto o = rcf::track::trackToBase(tr, pose, 10.0, 0.0);
+  EXPECT_NEAR(o.x, 20.0, 1e-12);
+  EXPECT_NEAR(o.y, 0.0, 1e-12);
+  EXPECT_NEAR(o.yaw, 0.0, 1e-12);
+  EXPECT_NEAR(o.pos_cov(0, 0), 0.04, 1e-12);          // isotropic: rotation leaves it unchanged
+  EXPECT_NEAR(o.ttc, (20.0 - 0.5 * 4.5 - 3.4) / 10.0, 1e-12);
+  EXPECT_EQ(o.id, 7u);
+  // object beside the corridor or moving away: no collision
+  EXPECT_TRUE(std::isinf(rcf::track::trackToBase(rcf::track::Track(rcf::track::detToWorld(
+      Det{20.0, 4.0, 0.0, 0.0, 0, 0.9, 0.04, 0.25}, pose), 0.0, 8), pose, 10.0, 0.0).ttc));
+  EXPECT_TRUE(std::isinf(rcf::track::trackToBase(tr, pose, -1.0, 0.0).ttc));
+  // turning ego: an object at y = 1 m gets an extra closing term omega * y
+  const Det d2{20.0, 1.0, 0.0, 0.0, 0, 0.9, 0.04, 0.25};
+  rcf::track::Track tr2(rcf::track::detToWorld(d2, pose), 0.0, 9);
+  EXPECT_NEAR(rcf::track::trackToBase(tr2, pose, 10.0, -0.5).ttc, (20.0 - 0.5 * 4.5 - 3.4) / 10.5, 1e-12);
 }
