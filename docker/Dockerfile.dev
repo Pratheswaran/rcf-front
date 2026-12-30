@@ -40,6 +40,9 @@ RUN pip install --no-cache-dir -r /tmp/requirements-deploy.txt
 RUN apt-get update && apt-get install -y --no-install-recommends libturbojpeg0-dev \
     && rm -rf /var/lib/apt/lists/*
 
+# Week 12: CARLA 0.9.16 Python client for the simulation driver (ADR-0016). --no-deps keeps numpy 1.26.4
+RUN pip install --no-cache-dir --no-deps carla==0.9.16
+
 # Load ROS 2 in every interactive shell
 RUN echo "source /opt/ros/humble/setup.bash" >> /etc/bash.bashrc
 WORKDIR /workspace
