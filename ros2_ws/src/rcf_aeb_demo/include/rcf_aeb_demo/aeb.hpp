@@ -31,6 +31,14 @@ struct AebParams {
   // cars reached by the curved path. Trade-off: no reaction to head-on threats.
   bool ignore_oncoming = true;
   double oncoming_speed = 2.0;   // m/s
+  // required-deceleration staging (Week 12, ADR-0021): also enter FCW / FULL_BRAKE when the deceleration needed to
+  // stop safety_gap short of the object after latency_s reaches req_fcw / req_full (fixed TTC scales linearly with
+  // speed, stopping distance with its square: the TTC-only logic collided from 50 km/h in the CARLA SIL sweep)
+  bool use_required_decel = true;    // default since ADR-0021
+  double latency_s = 0.5;            // s: confirmation + one frame + brake build-up allowance
+  double safety_gap = 1.5;           // m
+  double req_fcw = 3.0, req_full = 6.0;   // m/s^2
+  double req_release_factor = 0.8;   // de-escalation below threshold x factor
 };
 
 struct Target {
@@ -47,10 +55,11 @@ struct Command {
 };
 
 struct PathTtc {
-  double ttc, required_decel;
+  double ttc, required_decel, required_decel_eff;
 };
 
-// TTC and required deceleration of one object along the ego path ({inf, 0} if not in path / not closing).
+// TTC, required deceleration and effective required deceleration (after latency and safety gap) of one object
+// along the ego path ({inf, 0, 0} if not in path / not closing).
 PathTtc pathTtc(const Target& t, double ego_v, double ego_w, const AebParams& p);
 
 class Aeb {
@@ -61,7 +70,7 @@ class Aeb {
   const AebParams& params() const { return p_; }
 
  private:
-  State level(double ttc, double offset) const;
+  State level(double ttc, double req_eff, double offset, double factor) const;
   AebParams p_;
   State state_ = OFF;
   std::optional<double> esc_since_, rel_since_;

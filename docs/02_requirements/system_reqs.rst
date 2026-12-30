@@ -186,3 +186,14 @@ Health monitoring and degraded modes
    more than 250 ms (about three nominal frame periods, ADR-0013), the system shall switch to a perception path using only the remaining sensor,
    whose mAP shall be no lower than that of the corresponding single-sensor baseline, and shall enter a
    degraded mode according to :need:`REQ_SYS_015`.
+
+.. req:: Collision avoidance with a stopped lead vehicle (demonstration AEB)
+   :id: REQ_SYS_018
+   :status: draft
+   :verification: test
+   :rationale: FMVSS 127 requires AEB to avoid a stopped lead vehicle up to 80 km/h without driver braking; the
+               project KPI table set 0 collisions in nominal closed-loop scenarios (ADR-0021).
+
+   With correct object input (object-level SIL, ADR-0019), the demonstration AEB consumer shall bring the ego
+   vehicle to a stop at least 1.0 m short of a stopped lead vehicle in its lane for test speeds from 20 to
+   70 km/h (the ODD, :need:`REQ_SYS_016`), under the nominal and the degraded brake assumptions of ADR-0020.

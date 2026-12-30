@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
 """Summarise the stopped-lead sweep: stopping gap or impact speed vs test speed per brake-model variant."""
 import json
+import sys
 from pathlib import Path
 
+D = Path(sys.argv[1] if len(sys.argv) > 1 else "outputs/carla/sweep")
+STAGING = "TTC + required-decel staging" if D.name.endswith("req") else "fixed-TTC staging"
+
 rows = []
-for f in sorted(Path("outputs/carla/sweep").glob("*_*kph.json")):
+for f in sorted(D.glob("*_*kph.json")):
     rep = json.loads(f.read_text())
     r = rep.get("stopped_lead")
     if not r:
@@ -23,7 +27,7 @@ for x in rows:
     res = f"COLLISION {x['impact_kph']} km/h" if x["collision"] else f"stopped {x['gap_m']:.2f} m short"
     print(f"{x['variant']:<9}{x['target_kph']:>7}{str(x['test_kph']):>7}{'ok' if x['in_tol'] else 'NO':>5}{res:>24}"
           f"{str(x['full_gap_m']):>10}{str(x['full_speed_kph']):>10}{str(x['speed_err_max']):>7}")
-Path("outputs/carla/sweep_summary.json").write_text(json.dumps(rows, indent=2))
+Path(f"{D}_summary.json").write_text(json.dumps(rows, indent=2))
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
@@ -46,6 +50,6 @@ for ax in (a1, a2):
     ax.legend(fontsize=8, frameon=False)
     for s in ("top", "right"):
         ax.spines[s].set_visible(False)
-fig.suptitle("Demo AEB, stopped lead vehicle, object-level SIL in CARLA (fixed-TTC staging)", fontsize=11)
-fig.tight_layout(); fig.savefig("outputs/carla/sweep_summary.png", dpi=140)
-print("saved outputs/carla/sweep_summary.png")
+fig.suptitle(f"Demo AEB, stopped lead vehicle, object-level SIL in CARLA ({STAGING})", fontsize=11)
+fig.tight_layout(); fig.savefig(f"{D}_summary.png", dpi=140)
+print(f"saved {D}_summary.png")

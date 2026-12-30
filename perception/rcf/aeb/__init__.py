@@ -56,6 +56,16 @@ class AebParams:
     # FMVSS 127 (lead-vehicle and pedestrian scenarios). Trade-off: no reaction to head-on threats.
     ignore_oncoming: bool = True
     oncoming_speed: float = 2.0      # m/s
+    # required-deceleration staging (Week 12, ADR-0021): additionally enter FCW / FULL_BRAKE when the deceleration
+    # needed to stop short of the object, after the system's own latency and a safety gap, reaches a threshold.
+    # A fixed TTC trigger scales linearly with speed, the stopping distance with its square: in the CARLA SIL sweep
+    # the TTC-only logic collided from 50 km/h on a stopped lead vehicle.
+    use_required_decel: bool = True   # default since ADR-0021
+    latency_s: float = 0.5           # s: confirmation + one frame + brake build-up allowance
+    safety_gap: float = 1.5          # m: intended stopping margin
+    req_fcw: float = 3.0             # m/s^2
+    req_full: float = 6.0            # m/s^2 (headroom to 8-9.5 m/s^2 achievable)
+    req_release_factor: float = 0.8  # de-escalation below threshold x factor
 
 
 @dataclass
@@ -79,27 +89,37 @@ class Command:
     requested_decel: float
 
 
+def _required_decel_eff(gap: float, rel_vx: float, p: AebParams) -> float:
+    """Deceleration needed to stop safety_gap short of the object after latency_s of closing at today's speed."""
+    closing = -rel_vx
+    g = gap - p.safety_gap - closing * p.latency_s
+    return closing * closing / (2.0 * g) if g > 0 else math.inf
+
+
 def path_ttc(t: Target, ego_v: float, ego_w: float, p: AebParams):
-    """(ttc, required deceleration) of one object along the ego path; (inf, 0) if not in path or not closing."""
+    """(ttc, required deceleration, effective required deceleration) of one object along the ego path;
+    (inf, 0, 0) if not in path or not closing."""
     if p.ignore_oncoming and t.vx < -p.oncoming_speed:
-        return math.inf, 0.0
+        return math.inf, 0.0, 0.0
     kappa = ego_w / ego_v if p.curved_path and ego_v > p.min_speed_for_curvature else 0.0
     lateral = t.y - 0.5 * kappa * t.x * t.x
     gap = t.x - 0.5 * t.length - p.ego_front_x
     rel_vx = t.vx - ego_v + ego_w * t.y
     if p.lateral_prediction:
         if gap < 0 or rel_vx >= -0.1:
-            return math.inf, 0.0
+            return math.inf, 0.0, 0.0
         ttc = gap / -rel_vx
         rel_vy = t.vy - ego_w * t.x
         x_hit = p.ego_front_x + 0.5 * t.length
         lateral = t.y + rel_vy * ttc - 0.5 * kappa * x_hit * x_hit
         if abs(lateral) > p.corridor_half_width + 0.5 * t.width:
-            return math.inf, 0.0
-        return ttc, rel_vx * rel_vx / (2.0 * gap) if gap > 0 else math.inf
+            return math.inf, 0.0, 0.0
+        return (ttc, rel_vx * rel_vx / (2.0 * gap) if gap > 0 else math.inf,
+                _required_decel_eff(gap, rel_vx, p))
     if abs(lateral) > p.corridor_half_width + 0.5 * t.width or gap < 0 or rel_vx >= -0.1:
-        return math.inf, 0.0
-    return gap / -rel_vx, rel_vx * rel_vx / (2.0 * gap) if gap > 0 else math.inf
+        return math.inf, 0.0, 0.0
+    return (gap / -rel_vx, rel_vx * rel_vx / (2.0 * gap) if gap > 0 else math.inf,
+            _required_decel_eff(gap, rel_vx, p))
 
 
 class Aeb:
@@ -109,23 +129,25 @@ class Aeb:
         self.esc_since: Optional[float] = None   # time the current escalation request started
         self.rel_since: Optional[float] = None   # time the current release request started
 
-    def _level(self, ttc: float, offset: float) -> int:
+    def _level(self, ttc: float, req_eff: float, offset: float, factor: float) -> int:
         p = self.p
-        if ttc <= p.ttc_full + offset:
+        r = req_eff if p.use_required_decel else 0.0
+        if ttc <= p.ttc_full + offset or r >= p.req_full * factor:
             return FULL_BRAKE
         if ttc <= p.ttc_partial + offset:
             return PARTIAL_BRAKE
-        if ttc <= p.ttc_fcw + offset:
+        if ttc <= p.ttc_fcw + offset or r >= p.req_fcw * factor:
             return FCW
         return STANDBY
 
     def step(self, t: float, ego_v: float, ego_w: float, targets: List[Target], degraded: bool = False) -> Command:
         p = self.p
-        best_id, best_ttc, best_req = 0, math.inf, 0.0
+        best_id, best_ttc, best_req, max_eff = 0, math.inf, 0.0, 0.0
         for tg in targets:
             if tg.existence < p.min_existence:
                 continue
-            ttc, req = path_ttc(tg, ego_v, ego_w, p)
+            ttc, req, eff = path_ttc(tg, ego_v, ego_w, p)
+            max_eff = max(max_eff, eff)
             if ttc < best_ttc:
                 best_id, best_ttc, best_req = tg.track_id, ttc, req
         braking = self.state in (PARTIAL_BRAKE, FULL_BRAKE)
@@ -137,8 +159,8 @@ class Aeb:
         else:
             if self.state == OFF:
                 self.state = STANDBY
-            up = self._level(best_ttc, 0.0)
-            hold = self._level(best_ttc, p.hysteresis_s)
+            up = self._level(best_ttc, max_eff, 0.0, 1.0)
+            hold = self._level(best_ttc, max_eff, p.hysteresis_s, p.req_release_factor)
             if degraded:
                 up, hold = min(up, FCW), min(hold, FCW)
             if up > self.state:
@@ -162,11 +184,12 @@ class Aeb:
 
 
 def simulate_approach(v0: float, gap0: float, degraded: bool = False, dt: float = 0.08, curved: bool = True,
-                      target_vx: float = 0.0, yaw_rate: float = 0.0, target_y: float = 0.0, duration: float = 12.0):
+                      target_vx: float = 0.0, yaw_rate: float = 0.0, target_y: float = 0.0, duration: float = 12.0,
+                      params: Optional[AebParams] = None):
     """Closed-loop toy: ego at v0 approaching a target (constant velocity) ahead; the ego decelerates with the
     requested deceleration. Returns (list of (t, state, gap, ego_v), minimum gap). Used by the unit tests
     of both implementations."""
-    aeb = Aeb(AebParams(curved_path=curved))
+    aeb = Aeb(params or AebParams(curved_path=curved))
     ego_x, v, obj_x, t = 0.0, v0, gap0 + 3.4 + 2.25, 0.0
     log, min_gap = [], math.inf
     while t <= duration:

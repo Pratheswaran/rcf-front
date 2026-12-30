@@ -174,3 +174,16 @@ Test Specification
    Result: clean drive 1 warning / 1 braking with the monitor off and on; with the monitor off, 2 of the 3
    faults made the AEB brake without a prior warning; with the monitor on, all three gave 1 warning and
    0 brakings; rule held and C++ = Python in 8 of 8 runs.
+
+.. test:: Stopped lead vehicle, object-level SIL speed sweep in CARLA
+   :id: TEST_SYS_018
+   :status: passed (object level; one run per speed and brake variant)
+   :verifies: REQ_SYS_018
+
+   CARLA Town04, ego at 20-80 km/h (all within the FMVSS 127 tolerance of +-1.6 km/h) towards a stopped car in
+   its lane, no driver braking; ground-truth objects -> tracker_node -> aeb_node -> brake model (ADR-0020:
+   nominal 0.2 s / 9.5 m/s2, slow 0.3 s, weak 8.0 m/s2); ``tools/carla/run_sweep_stopped_lead.sh``. Pass if
+   every run in 20-70 km/h stops at least 1.0 m short. Result with the TTC-only staging: collisions from
+   50 km/h in every variant (nominal 6.2 km/h impact at 50, 35.2 km/h at 70). With TTC + required-deceleration
+   staging (ADR-0021): 21 of 21 runs stopped, smallest gap 3.22 m (also at 80 km/h, outside the ODD).
+   Limits: object level (perception not involved), one run per cell, simulated brake model.

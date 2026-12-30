@@ -76,6 +76,13 @@ class AebNode : public rclcpp::Node {
     p.min_existence = declare_parameter("min_existence", p.min_existence);
     p.curved_path = declare_parameter("curved_path", p.curved_path);
     p.ignore_oncoming = declare_parameter("ignore_oncoming", p.ignore_oncoming);
+    p.ego_front_x = declare_parameter("ego_front_x", p.ego_front_x);   // vehicle-specific (simulated vehicle)
+    p.use_required_decel = declare_parameter("use_required_decel", p.use_required_decel);
+    p.latency_s = declare_parameter("latency_s", p.latency_s);
+    p.safety_gap = declare_parameter("safety_gap", p.safety_gap);
+    p.req_fcw = declare_parameter("req_fcw", p.req_fcw);
+    p.req_full = declare_parameter("req_full", p.req_full);
+    p.req_release_factor = declare_parameter("req_release_factor", p.req_release_factor);
     return p;
   }
 

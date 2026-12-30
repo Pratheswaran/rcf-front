@@ -31,11 +31,13 @@ from rcf.aeb import FCW, PARTIAL_BRAKE, Aeb, AebParams, Target  # noqa: E402
 
 BASE = "curved (campaign node)"
 VARIANTS = {   # all relative to the node recorded in the campaign (curved path, oncoming objects included)
-    BASE: AebParams(ignore_oncoming=False),
-    "straight path": AebParams(curved_path=False, ignore_oncoming=False),
-    "no confirmation timer": AebParams(confirm_s=0.0, ignore_oncoming=False),
-    "lateral prediction (offline)": AebParams(lateral_prediction=True, ignore_oncoming=False),
-    "curved + ignore oncoming (new default)": AebParams(ignore_oncoming=True),
+    BASE: AebParams(ignore_oncoming=False, use_required_decel=False),
+    "straight path": AebParams(curved_path=False, ignore_oncoming=False, use_required_decel=False),
+    "no confirmation timer": AebParams(confirm_s=0.0, ignore_oncoming=False, use_required_decel=False),
+    "lateral prediction (offline)": AebParams(lateral_prediction=True, ignore_oncoming=False,
+                                              use_required_decel=False),
+    "curved + ignore oncoming": AebParams(ignore_oncoming=True, use_required_decel=False),
+    "+ required-decel staging (default, ADR-0021)": AebParams(ignore_oncoming=True, use_required_decel=True),
 }
 
 

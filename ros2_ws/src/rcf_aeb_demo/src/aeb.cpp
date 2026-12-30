@@ -7,31 +7,39 @@ namespace rcf::aeb {
 
 namespace {
 constexpr double kInf = std::numeric_limits<double>::infinity();
+
+double requiredDecelEff(double gap, double rel_vx, const AebParams& p) {
+  const double closing = -rel_vx;
+  const double g = gap - p.safety_gap - closing * p.latency_s;
+  return g > 0 ? closing * closing / (2.0 * g) : kInf;
+}
 }
 
 PathTtc pathTtc(const Target& t, double ego_v, double ego_w, const AebParams& p) {
-  if (p.ignore_oncoming && t.vx < -p.oncoming_speed) return {kInf, 0.0};
+  if (p.ignore_oncoming && t.vx < -p.oncoming_speed) return {kInf, 0.0, 0.0};
   const double kappa = (p.curved_path && ego_v > p.min_speed_for_curvature) ? ego_w / ego_v : 0.0;
   const double lateral = t.y - 0.5 * kappa * t.x * t.x;
   const double gap = t.x - 0.5 * t.length - p.ego_front_x;
   const double rel_vx = t.vx - ego_v + ego_w * t.y;
-  if (std::fabs(lateral) > p.corridor_half_width + 0.5 * t.width || gap < 0 || rel_vx >= -0.1) return {kInf, 0.0};
-  return {gap / -rel_vx, gap > 0 ? rel_vx * rel_vx / (2.0 * gap) : kInf};
+  if (std::fabs(lateral) > p.corridor_half_width + 0.5 * t.width || gap < 0 || rel_vx >= -0.1) return {kInf, 0.0, 0.0};
+  return {gap / -rel_vx, gap > 0 ? rel_vx * rel_vx / (2.0 * gap) : kInf, requiredDecelEff(gap, rel_vx, p)};
 }
 
-State Aeb::level(double ttc, double offset) const {
-  if (ttc <= p_.ttc_full + offset) return FULL_BRAKE;
+State Aeb::level(double ttc, double req_eff, double offset, double factor) const {
+  const double r = p_.use_required_decel ? req_eff : 0.0;
+  if (ttc <= p_.ttc_full + offset || r >= p_.req_full * factor) return FULL_BRAKE;
   if (ttc <= p_.ttc_partial + offset) return PARTIAL_BRAKE;
-  if (ttc <= p_.ttc_fcw + offset) return FCW;
+  if (ttc <= p_.ttc_fcw + offset || r >= p_.req_fcw * factor) return FCW;
   return STANDBY;
 }
 
 Command Aeb::step(double t, double ego_v, double ego_w, const std::vector<Target>& targets, bool degraded) {
   std::uint32_t best_id = 0;
-  double best_ttc = kInf, best_req = 0.0;
+  double best_ttc = kInf, best_req = 0.0, max_eff = 0.0;
   for (const auto& tg : targets) {
     if (tg.existence < p_.min_existence) continue;
     const PathTtc r = pathTtc(tg, ego_v, ego_w, p_);
+    max_eff = std::max(max_eff, r.required_decel_eff);
     if (r.ttc < best_ttc) {
       best_id = tg.track_id;
       best_ttc = r.ttc;
@@ -51,8 +59,8 @@ Command Aeb::step(double t, double ego_v, double ego_w, const std::vector<Target
     rel_since_.reset();
   } else {
     if (state_ == OFF) state_ = STANDBY;
-    State up = level(best_ttc, 0.0);
-    State hold = level(best_ttc, p_.hysteresis_s);
+    State up = level(best_ttc, max_eff, 0.0, 1.0);
+    State hold = level(best_ttc, max_eff, p_.hysteresis_s, p_.req_release_factor);
     if (degraded) {
       up = std::min(up, FCW);
       hold = std::min(hold, FCW);

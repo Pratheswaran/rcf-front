@@ -17,8 +17,8 @@ struct Sim {
 };
 
 // Mirror of rcf.aeb.simulate_approach
-Sim simulate(double v0, double gap0, bool degraded = false, double dt = 0.08) {
-  Aeb aeb;
+Sim simulate(double v0, double gap0, bool degraded = false, double dt = 0.08, const AebParams& p = AebParams{}) {
+  Aeb aeb(p);
   double ego_x = 0.0, v = v0, obj_x = gap0 + 3.4 + 2.25, t = 0.0;
   Sim s{{}, std::numeric_limits<double>::infinity()};
   while (t <= 12.0) {
@@ -44,7 +44,9 @@ std::vector<std::pair<double, State>> changes(const Sim& s) {
 }  // namespace
 
 TEST(Aeb, StationaryTargetStagedBrakingMatchesPython) {
-  const Sim s = simulate(13.9, 50.0);
+  AebParams ttc_only;   // TTC-only staging (default before ADR-0021)
+  ttc_only.use_required_decel = false;
+  const Sim s = simulate(13.9, 50.0, false, 0.08, ttc_only);
   const auto c = changes(s);
   // Python reference (rcf.aeb.simulate_approach(13.9, 50.0)): STANDBY 0.00, FCW 1.20, PARTIAL 2.16,
   // FULL 3.12, OFF 4.24 (stopped), minimum gap 3.41 m
@@ -114,4 +116,32 @@ TEST(Aeb, OncomingIgnoredByDefault) {
   EXPECT_TRUE(std::isinf(pathTtc(oncoming, 7.0, 0.0, AebParams{}).ttc));
   const Target stopped{2, 20.0, 0.0, -1.0, 0.0, 4.5, 1.9, 0.9};
   EXPECT_LT(pathTtc(stopped, 7.0, 0.0, AebParams{}).ttc, 2.6);
+}
+
+TEST(Aeb, RequiredDecelStagingMatchesPython) {
+  // fixed-TTC staging collides at 80 km/h even with instant 9 m/s^2 braking (toy model)
+  AebParams ttc_only;
+  ttc_only.use_required_decel = false;
+  EXPECT_LE(simulate(22.2, 150.0, false, 0.08, ttc_only).min_gap, 0.0);
+  AebParams on;   // the default
+  const Sim s = simulate(22.2, 150.0, false, 0.08, on);
+  const auto c = changes(s);
+  // Python reference (simulate_approach(22.2, 150.0, params=AebParams(use_required_decel=True))):
+  // STANDBY 0.00, FCW 2.72, FULL 4.56, OFF 7.04 (stopped), minimum gap 22.272 m
+  ASSERT_EQ(c.size(), 4u);
+  const State want[] = {STANDBY, FCW, FULL_BRAKE, OFF};
+  const double t_want[] = {0.0, 2.72, 4.56, 7.04};
+  for (std::size_t i = 0; i < 4; ++i) {
+    EXPECT_EQ(c[i].second, want[i]);
+    EXPECT_NEAR(c[i].first, t_want[i], 1e-9);
+  }
+  EXPECT_NEAR(s.min_gap, 22.272, 0.005);
+}
+
+TEST(Aeb, RequiredDecelEffectiveFormula) {
+  const Target tg{1, 3.4 + 2.25 + 30.0, 0.0, 0.0, 0.0, 4.5, 1.9, 0.99};   // stopped car, gap 30 m
+  const PathTtc r = pathTtc(tg, 20.0, 0.0, AebParams{});
+  EXPECT_NEAR(r.ttc, 1.5, 1e-9);
+  EXPECT_NEAR(r.required_decel, 400.0 / 60.0, 1e-9);
+  EXPECT_NEAR(r.required_decel_eff, 400.0 / (2.0 * (30.0 - 1.5 - 20.0 * 0.5)), 1e-9);
 }

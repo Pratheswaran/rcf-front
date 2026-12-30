@@ -13,7 +13,8 @@ def states(log):
 
 
 def test_stationary_target_staged_braking_avoids_collision():
-    log, min_gap = simulate_approach(v0=13.9, gap0=50.0)          # 50 km/h towards a stopped car
+    log, min_gap = simulate_approach(v0=13.9, gap0=50.0,          # 50 km/h towards a stopped car
+                                     params=AebParams(use_required_decel=False))   # TTC-only staging
     seq = states(log)
     assert seq[:4] == [STANDBY, FCW, PARTIAL_BRAKE, FULL_BRAKE]
     assert min_gap > 0.0 and log[-1][3] <= 0.3
@@ -87,3 +88,27 @@ def test_oncoming_ignored_by_default():
     # a stopped or slowly reversing car is still a target
     stopped = Target(2, 20.0, 0.0, -1.0, 0.0, 4.5, 1.9, 0.9)
     assert path_ttc(stopped, 7.0, 0.0, AebParams(ignore_oncoming=True))[0] < 2.6
+
+
+def test_required_decel_staging_is_on_by_default():
+    assert AebParams().use_required_decel is True
+
+
+def test_default_staging_avoids_stopped_car_at_50_and_80kph():
+    for v0, gap0 in ((13.9, 50.0), (22.2, 150.0)):
+        log, min_gap = simulate_approach(v0=v0, gap0=gap0)
+        assert min_gap >= 1.5 and log[-1][3] <= 0.3
+
+
+def test_required_decel_effective_formula():
+    tg = Target(1, 3.4 + 2.25 + 30.0, 0.0, 0.0, 0.0, 4.5, 1.9, 0.99)    # stopped car, gap 30 m
+    ttc, req, eff = path_ttc(tg, 20.0, 0.0, AebParams())
+    assert abs(ttc - 1.5) < 1e-9 and abs(req - 400.0 / 60.0) < 1e-9
+    assert abs(eff - 400.0 / (2.0 * (30.0 - 1.5 - 20.0 * 0.5))) < 1e-9   # after 0.5 s latency and 1.5 m margin
+
+
+def test_required_decel_staging_avoids_stopped_car_at_80kph():
+    _, gap_ttc = simulate_approach(v0=22.2, gap0=150.0, params=AebParams(use_required_decel=False))
+    _, gap_req = simulate_approach(v0=22.2, gap0=150.0, params=AebParams(use_required_decel=True))
+    assert gap_ttc <= 0.0          # fixed-TTC staging collides even with instant 9 m/s^2 braking (toy model)
+    assert gap_req >= 1.5
