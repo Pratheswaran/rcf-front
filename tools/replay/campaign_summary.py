@@ -7,6 +7,8 @@ are re-run offline with the Python reference on the same tracks - valid because 
 were shown identical frame by frame on every scene:
     straight   straight-ahead corridor instead of the curved ego path
     no_confirm escalation without the confirmation timer (one-frame requests act at once)
+    lateral    in path judged at the predicted lateral position when the object reaches the ego front
+               (offline-only candidate; would need porting to the C++ node if adopted)
 The drives contain no collision, so a braking is at least unnecessary in hindsight; each activation is listed
 with its scene and time so its timeline figure can be inspected. Writes summary.json, summary.md, summary.png.
 
@@ -29,6 +31,7 @@ VARIANTS = {
     "curved (deployed)": AebParams(),
     "straight path": AebParams(curved_path=False),
     "no confirmation timer": AebParams(confirm_s=0.0),
+    "lateral prediction (offline)": AebParams(lateral_prediction=True),
 }
 
 

@@ -65,3 +65,15 @@ def test_release_after_threat_clears():
     gone = Target(1, 30.0, 0.0, 14.0, 0.0, 4.5, 1.9, 0.99)           # lead speeds up: no closing
     seq = [aeb.step(0.32 + 0.08 * k, 14.0, 0.0, [gone]).state for k in range(6)]
     assert seq[0] == FCW and seq[-1] == STANDBY                      # held for release_s, then released
+
+
+def test_lateral_prediction_variant_crossing_pedestrian():
+    # pedestrian 10 m ahead, 0.5 m left, walking left at 1.5 m/s; ego 3.6 m/s: reaches the front in ~1.2 s,
+    # by then ~2.3 m left: outside the corridor with prediction, inside without it
+    ped = Target(1, 10.0, 0.5, 0.0, 1.5, 0.7, 0.7, 0.9)
+    assert path_ttc(ped, 3.6, 0.0, AebParams())[0] < 2.6
+    assert math.isinf(path_ttc(ped, 3.6, 0.0, AebParams(lateral_prediction=True))[0])
+    # pedestrian 2.5 m right walking into the path: ignored now, included with prediction
+    cutting_in = Target(2, 10.0, -2.5, 0.0, 1.5, 0.7, 0.7, 0.9)
+    assert math.isinf(path_ttc(cutting_in, 3.6, 0.0, AebParams())[0])
+    assert path_ttc(cutting_in, 3.6, 0.0, AebParams(lateral_prediction=True))[0] < 2.6

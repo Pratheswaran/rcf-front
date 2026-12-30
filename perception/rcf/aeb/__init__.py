@@ -45,6 +45,10 @@ class AebParams:
     corridor_half_width: float = 1.0  # m
     curved_path: bool = True
     min_speed_for_curvature: float = 1.0   # m/s; below, the path is straight
+    # offline-only variant (not in the C++ node; default off keeps both identical): an object counts as in path
+    # if its predicted lateral position when it reaches the ego front is inside the corridor (crossing objects
+    # that leave the path in time are ignored, objects cutting in are included)
+    lateral_prediction: bool = False
 
 
 @dataclass
@@ -74,6 +78,16 @@ def path_ttc(t: Target, ego_v: float, ego_w: float, p: AebParams):
     lateral = t.y - 0.5 * kappa * t.x * t.x
     gap = t.x - 0.5 * t.length - p.ego_front_x
     rel_vx = t.vx - ego_v + ego_w * t.y
+    if p.lateral_prediction:
+        if gap < 0 or rel_vx >= -0.1:
+            return math.inf, 0.0
+        ttc = gap / -rel_vx
+        rel_vy = t.vy - ego_w * t.x
+        x_hit = p.ego_front_x + 0.5 * t.length
+        lateral = t.y + rel_vy * ttc - 0.5 * kappa * x_hit * x_hit
+        if abs(lateral) > p.corridor_half_width + 0.5 * t.width:
+            return math.inf, 0.0
+        return ttc, rel_vx * rel_vx / (2.0 * gap) if gap > 0 else math.inf
     if abs(lateral) > p.corridor_half_width + 0.5 * t.width or gap < 0 or rel_vx >= -0.1:
         return math.inf, 0.0
     return gap / -rel_vx, rel_vx * rel_vx / (2.0 * gap) if gap > 0 else math.inf
