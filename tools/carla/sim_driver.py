@@ -162,13 +162,17 @@ def main():
     ap.add_argument("--autopilot", action="store_true", help="use CARLA's traffic-manager autopilot instead")
     ap.add_argument("--traffic", type=int, default=0, help="vehicles in the neighbouring same-direction lanes")
     ap.add_argument("--traffic-speed", type=float, default=10.0, help="traffic target speed (m/s)")
-    ap.add_argument("--scenario", choices=("drive", "stopped_lead"), default="drive")
+    ap.add_argument("--scenario", choices=("drive", "stopped_lead", "brake_map"), default="drive")
     ap.add_argument("--lead-distance", type=float, default=150.0, help="stopped_lead: lane distance ahead (m)")
     ap.add_argument("--lead-vehicle", default="vehicle.tesla.model3")
     ap.add_argument("--objects-from-gt", action="store_true", help="publish ground truth as /perception/objects")
     ap.add_argument("--obj-pos-sigma", type=float, default=0.3, help="covariance given to GT objects (m)")
     ap.add_argument("--obj-vel-sigma", type=float, default=0.5, help="covariance given to GT objects (m/s)")
     ap.add_argument("--no-sensors", action="store_true", help="do not spawn camera and radar")
+    ap.add_argument("--brake-model", choices=("lag", "carla"), default="lag",
+                    help="AEB braking: first-order lag model (ADR-0020) or CARLA's brake pedal physics")
+    ap.add_argument("--brake-tau", type=float, default=0.2, help="brake build-up time constant (s)")
+    ap.add_argument("--brake-max", type=float, default=9.5, help="maximum deceleration (m/s^2)")
     ap.add_argument("--realtime", action="store_true", help="pace the simulation to wall-clock time")
     ap.add_argument("--duration", type=float, default=60.0, help="simulated seconds of driving")
     ap.add_argument("--dt", type=float, default=0.05)
@@ -343,6 +347,10 @@ def main():
 
         steer_rate = math.radians(STEER_RATE_SW_DEG_S / STEERING_RATIO) * a.dt / max_steer
         ctl = {"steer": 0.0, "integ": 0.0}
+        bmodel = {"a": 0.0, "v": None}
+        PEDALS = (0.2, 0.4, 0.6, 0.8, 1.0)
+        bm = {"phase": "cruise", "i": 0, "pedal": PEDALS[0], "steady": 0.0, "vmax": 0.0, "hold": 0.0,
+              "cycle": None, "cycles": []}
 
         def control(v_fwd, a_meas):
             trc = ego.get_transform()
@@ -356,13 +364,34 @@ def main():
             delta = math.atan(2 * wheelbase * math.sin(alpha) / max(math.hypot(p[0], p[1]), 1e-3))
             cmd = max(-1.0, min(1.0, delta / max_steer))
             ctl["steer"] += max(-steer_rate, min(steer_rate, cmd - ctl["steer"]))
+            if a.scenario == "brake_map" and bm["phase"] in ("brake", "hold"):
+                pedal = bm["pedal"] if bm["phase"] == "brake" else 1.0
+                ego.apply_control(carla.VehicleControl(throttle=0.0, brake=float(pedal), steer=float(ctl["steer"])))
+                return pedal
             if act_brake.engaged:                                      # AEB has braked: driver stays off the throttle
-                brake = act_brake.brake(a_meas, v_fwd, a.dt)
-                ego.apply_control(carla.VehicleControl(throttle=0.0, brake=float(brake), steer=float(ctl["steer"])))
-                return brake
+                if a.brake_model == "carla":
+                    brake = act_brake.brake(a_meas, v_fwd, a.dt)
+                    ego.apply_control(carla.VehicleControl(throttle=0.0, brake=float(brake), steer=float(ctl["steer"])))
+                    return brake
+                # ADR-0020: deceleration follows the request with a first-order lag, capped at brake_max;
+                # the speed is set directly (CARLA's brake physics reach 20-27 m/s2 below 5 m/s, measured)
+                # the model keeps its OWN speed: CARLA's physics may add slowing within a tick (engine braking,
+                # gear changes), which must not accumulate (first version leaked: 2.2 m/s2 median error)
+                if bmodel["v"] is None:
+                    bmodel["v"] = v_fwd
+                target = 0.0 if bmodel["v"] < 0.3 else min(act_brake.a_req, a.brake_max)
+                bmodel["a"] += (target - bmodel["a"]) * min(1.0, a.dt / a.brake_tau)
+                bmodel["v"] = 0.0 if bmodel["v"] < 0.3 else max(0.0, bmodel["v"] - bmodel["a"] * a.dt)
+                v_new = bmodel["v"]
+                fv = trc.get_forward_vector()
+                ego.apply_control(carla.VehicleControl(throttle=0.0, brake=0.0, steer=float(ctl["steer"]),
+                                                       hand_brake=v_new == 0.0))
+                ego.set_target_velocity(carla.Vector3D(x=fv.x * v_new, y=fv.y * v_new, z=fv.z * v_new))
+                return bmodel["a"] / a.brake_max
             err = a.speed - v_fwd
-            ctl["integ"] = max(-20.0, min(20.0, ctl["integ"] + err * a.dt))
-            u = 0.3 * err + 0.05 * ctl["integ"]
+            if abs(err) < 2.0:      # conditional integration: no wind-up while accelerating (overshoot fix)
+                ctl["integ"] = max(-20.0, min(20.0, ctl["integ"] + err * a.dt))
+            u = 0.3 * err + 0.10 * ctl["integ"]
             brake = max(0.0, min(1.0, -u)) if err < -0.5 else 0.0
             ego.apply_control(carla.VehicleControl(throttle=float(max(0.0, min(0.8, u))), brake=float(brake),
                                                    steer=float(ctl["steer"])))
@@ -412,6 +441,27 @@ def main():
                 rpm.append(vlong / (2 * math.pi * radius[k]) * 60.0)
             vr = vel_at(r_base)
             v_fwd = float(vr[0])
+            if a.scenario == "brake_map":
+                if bm["phase"] == "cruise":
+                    bm["vmax"] = max(bm["vmax"], v_fwd)
+                    bm["steady"] = bm["steady"] + a.dt if abs(v_fwd - a.speed) < 0.3 else 0.0
+                    if bm["steady"] >= 3.0:
+                        bm["phase"] = "brake"
+                        bm["cycle"] = {"pedal": bm["pedal"], "v0": v_fwd, "overshoot": bm["vmax"] - a.speed,
+                                       "samples": []}
+                elif bm["phase"] == "brake":
+                    bm["cycle"]["samples"].append((round(v_fwd, 4), round(a_meas, 4)))
+                    if v_fwd < 0.05:
+                        bm["cycles"].append(bm["cycle"])
+                        bm["phase"], bm["hold"] = "hold", 0.0
+                elif bm["phase"] == "hold":
+                    bm["hold"] += a.dt
+                    if bm["hold"] >= 1.0:
+                        if bm["i"] + 1 >= len(PEDALS):
+                            break
+                        bm["i"] += 1
+                        bm["pedal"], bm["phase"], bm["steady"], bm["vmax"] = PEDALS[bm["i"]], "cruise", 0.0, 0.0
+                        ctl["integ"] = 0.0
 
             js = JointState()
             js.header.stamp, js.header.frame_id = st, "base_link"
@@ -477,7 +527,9 @@ def main():
                 timeline_cmd_delay = None
             timeline.append({"t": round(t, 3), "v": round(v_fwd, 3), "gap": None if gap is None else round(gap, 3),
                              "state": act_brake.state, "a_req": round(act_brake.a_req, 2),
-                             "a_meas": round(a_meas, 2), "brake": round(brake_cmd, 3), "ttc": act_brake.ttc,
+                             "a_meas": round(a_meas, 2), "a_model": round(bmodel["a"], 2),
+                             "v_model": None if bmodel["v"] is None else round(bmodel["v"], 3),
+                             "brake": round(brake_cmd, 3), "ttc": act_brake.ttc,
                              "cmd_delay": None if timeline_cmd_delay is None else round(timeline_cmd_delay, 3)})
             speeds.append(vr[0]); yaw_rates.append(w[2]); steer_road.append(0.5 * (delta[0] + delta[1]))
             if a.realtime:   # pace AFTER publishing, so the signals of a tick leave right after it
@@ -520,6 +572,21 @@ def main():
                 "offset_abs_max_s": round(max(abs(o) for o in offs), 6) if offs else None}})
         if a.scenario == "stopped_lead":
             rep["stopped_lead"] = summarize_stopped_lead(timeline, collisions, snaps[0], a)
+        if a.scenario == "brake_map":
+            rows = []
+            for c in bm["cycles"]:
+                S = np.array(c["samples"])
+                def med(lo, hi, S=S):
+                    sel = (S[:, 0] >= lo) & (S[:, 0] < hi)
+                    return round(float(np.median(S[sel, 1])), 2) if sel.sum() >= 3 else None
+                rows.append({"pedal": c["pedal"], "v0_mps": round(c["v0"], 2),
+                             "speed_overshoot_mps": round(c["overshoot"], 2),
+                             "decel_mps2_at_8_14": med(8, 14), "at_3_8": med(3, 8), "below_3": med(0.05, 3),
+                             "peak_decel_mps2": round(float(S[:, 1].max()), 2),
+                             "stop_distance_m": round(float(np.sum(S[:, 0]) * a.dt), 1)})
+            rep["brake_map"] = rows
+            pathlib.Path(a.out).with_name("brake_map_samples.json").write_text(
+                json.dumps([{"pedal": c["pedal"], "samples": c["samples"]} for c in bm["cycles"]]))
     finally:
         for act in actors:              # stop every sensor before anything is destroyed
             if act.type_id.startswith("sensor.") and hasattr(act, "stop"):
@@ -569,7 +636,8 @@ def summarize_stopped_lead(tl, collisions, t_start, a):
     def first(cond):
         return next((r for r in tl if cond(r)), None)
 
-    res = {"target_speed_mps": a.speed, "lead_distance_m": a.lead_distance}
+    res = {"target_speed_mps": a.speed, "lead_distance_m": a.lead_distance,
+           "brake_model": {"type": a.brake_model, "tau_s": a.brake_tau, "max_mps2": a.brake_max}}
     for name, code in (("fcw", 2), ("partial_brake", 3), ("full_brake", 4)):
         r = first(lambda r, c=code: r["state"] >= c)
         res[name] = None if r is None else {"t_s": round(r["t"] - t_start, 2), "gap_m": r["gap"],
@@ -584,6 +652,16 @@ def summarize_stopped_lead(tl, collisions, t_start, a):
     after = [r for r in tl if brk is not None and r["t"] >= brk["t"]]
     res["peak_decel_achieved_mps2"] = max((r["a_meas"] for r in after), default=None)
     res["aeb_released_before_standstill"] = any(r["a_req"] == 0 and r["v"] > 0.3 for r in after)
+    track = [r for r in after if r.get("v_model") is not None]
+    if a.brake_model == "lag" and track:
+        err = [abs(r["v"] - r["v_model"]) for r in track]
+        res["actual_vs_model_speed_abs_err_mps_median_max"] = [round(statistics.median(err), 3),
+                                                               round(max(err), 3)]
+    fcw = first(lambda r: r["state"] >= 2)
+    if fcw is not None:
+        dev_kph = (fcw["v"] - a.speed) * 3.6
+        res["test_speed_at_fcw_kph"] = round(fcw["v"] * 3.6, 2)
+        res["test_speed_within_fmvss127_tolerance_1p6kph"] = abs(dev_kph) <= 1.6
     delays = [r["cmd_delay"] for r in tl if r["cmd_delay"] is not None]
     res["object_to_command_applied_delay_s_median_max"] = (
         [round(statistics.median(delays), 3), round(max(delays), 3)] if delays else None)

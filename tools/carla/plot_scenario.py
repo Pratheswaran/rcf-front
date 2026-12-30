@@ -21,7 +21,11 @@ def main():
     t0 = tl[0]["t"]
     t = [r["t"] - t0 for r in tl]
     fig, ax = plt.subplots(3, 1, figsize=(10, 8), sharex=True)
-    ax[0].plot(t, [r["v"] * 3.6 for r in tl], color="#2a6fdb")
+    ax[0].plot(t, [r["v"] * 3.6 for r in tl], color="#2a6fdb", label="actual (CARLA)")
+    vm = [(tt, r["v_model"] * 3.6) for tt, r in zip(t, tl) if r.get("v_model") is not None]
+    if vm:
+        ax[0].plot([x[0] for x in vm], [x[1] for x in vm], color="#2ca02c", lw=2, ls=":", label="brake model speed")
+        ax[0].legend(fontsize=8, frameon=False, loc="lower left")
     ax[0].set_ylabel("ego speed (km/h)")
     gaps = [(tt, r["gap"]) for tt, r in zip(t, tl) if r["gap"] is not None]
     ax[1].plot([g[0] for g in gaps], [g[1] for g in gaps], color="#444")
@@ -29,6 +33,8 @@ def main():
     ax[1].set_ylabel("gap to stopped car (m)")
     ax[1].set_ylim(-2, min(60, max(g[1] for g in gaps) + 5))
     ax[2].plot(t, [r["a_req"] for r in tl], color="#e67e22", label="AEB requested")
+    if "a_model" in tl[0]:
+        ax[2].plot(t, [r["a_model"] for r in tl], color="#2ca02c", lw=2, ls=":", label="brake model (ADR-0020)")
     ax[2].plot(t, [r["a_meas"] for r in tl], color="#2a6fdb", lw=1, label="achieved (CARLA)")
     ax[2].set_ylabel("deceleration (m/s²)")
     ax[2].set_xlabel("sim time (s)")

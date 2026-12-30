@@ -17,7 +17,7 @@ trap 'docker stop carla >/dev/null 2>&1 || true' EXIT
 
 docker run --rm --net=host --ipc=host --user "$(id -u):$(id -g)" -e HOME=/tmp \
   -e PYTHONPATH=/workspace/perception -v "$PWD":/workspace -w /workspace \
-  -e SPEED="$SPEED" -e TAG="$TAG" -e FRONT="$FRONT" -e LEAD="${LEAD:-150}" rcf-front-dev:latest bash -c '
+  -e SPEED="$SPEED" -e TAG="$TAG" -e FRONT="$FRONT" -e LEAD="${LEAD:-200}" rcf-front-dev:latest bash -c '
   source /opt/ros/humble/setup.bash
   source ros2_ws/install/setup.bash
   L=outputs/carla
