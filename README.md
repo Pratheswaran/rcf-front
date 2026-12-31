@@ -4,7 +4,7 @@
 
 [![docs](https://github.com/Pratheswaran/rcf-front/actions/workflows/docs.yml/badge.svg)](https://github.com/Pratheswaran/rcf-front/actions/workflows/docs.yml) [![cpp](https://github.com/Pratheswaran/rcf-front/actions/workflows/cpp.yml/badge.svg)](https://github.com/Pratheswaran/rcf-front/actions/workflows/cpp.yml) · **[Engineering docs](https://pratheswaran.github.io/rcf-front)** · [Safety case (GSN)](https://pratheswaran.github.io/rcf-front/01_safety/safety_case.html) · [SOTIF analysis](https://pratheswaran.github.io/rcf-front/01_safety/sotif_analysis.html) · [DVP&R](https://pratheswaran.github.io/rcf-front/04_verification/dvp_r.html)
 
-> **Status (Dec 31, 2026): release v1.0.** 19 system requirements traced to ASIL-rated safety goals and to tests: **13 passed, 2 partial, 3 failed, 1 planned**. The failed and open ones are listed under [Known limitations](#known-limitations), not hidden.
+> **Status (Dec 31, 2026): release v1.0.** 19 system requirements traced to ASIL-rated safety goals and to tests: **11 passed, 4 partial, 3 failed, 1 planned**. The failed and open ones are listed under [Known limitations](#known-limitations), not hidden.
 
 ![Architecture: sensors -> ego motion, radar preprocessing, TensorRT fusion, tracker, AEB demo, supervised by an independent safety monitor](docs/assets/architecture.svg)
 
@@ -27,7 +27,7 @@
 |---|---|---|---|
 | Detection (nuScenes front zone, 6,019 val frames) | mAP, centre distance | beat both single sensors | **0.376** (camera 0.189, radar 0.121) |
 | Vulnerable road users | recall @ 0.1 FP/frame | beat both single sensors | **0.308** (camera 0.194, radar 0.118) |
-| Deployment | TensorRT mixed FP16 vs FP32 mAP | <= 1.0 pt loss | **0.03 pt**; engine 3.5 ms (PyTorch 13.4 ms), RTX 4060 Laptop |
+| Deployment | TensorRT mixed FP16 vs FP32 mAP | <= 1.0 pt loss | **0.03 pt** for the engine; whole deployed chain about 0.6 pt (estimated); engine 3.5 ms (PyTorch 13.4 ms), RTX 4060 Laptop |
 | C++ chain on replay | `fusion_trt` node, image + radar -> objects | 30 ms | 24.1 ms median / 27.9 ms p99; identical to Python |
 | Sensor loss | camera or radar lost completely | no worse than the other sensor alone | **met**: C++ fallback engines (radar 0.123, camera 0.191 mAP) selected by the monitor |
 | Safety monitor | fault reported within 300 ms, 7 fault types | 7 of 7 | **6 of 7** (35-214 ms); 50 % lens blockage detected only after **1.4 s**; no blockage false alarm in 835 real drives |
@@ -36,7 +36,7 @@
 | AEB, CARLA false activation | pass-through and adjacent-lane, 70/80 km/h | no braking >= 0.25 g | **4 of 4**, peak 1.8 m/s2 |
 | AEB, real-drive replay | activations on 150 drives without collisions | - | 1 warning / 1 braking in 35 min above 10 km/h (exploratory) |
 | Uncertainty | 90 % position radius coverage per class x range | >= 88 % every cell | 89.8 % mean, **5 of 12 cells below** |
-| Ego motion | speed RMSE / Doppler residual / misalignment | 0.1 m/s / 0.1 m/s / 0.3 deg | 0.081 / 0.087 m/s / converged in 0.1-8.3 s |
+| Ego motion | speed RMSE / Doppler residual / misalignment | 0.1 m/s / 0.1 m/s / 0.3 deg | 0.081 / 0.087 m/s / converged in 0.1-8.3 s (nuScenes-mini, offline Python; misalignment estimation not yet in C++) |
 
 Metrics are front-zone only and **not** comparable to the nuScenes leaderboard. Laptop GPU, not an automotive SoC. CARLA results are at object level (ground-truth objects through the real tracker and AEB); simulated perception is reported only as a domain-gap measurement. Details in the [verification reports](https://pratheswaran.github.io/rcf-front).
 
@@ -53,14 +53,15 @@ Metrics are front-zone only and **not** comparable to the nuScenes leaderboard. 
 |---|---|
 | [HARA](https://pratheswaran.github.io/rcf-front/01_safety/hara.html) | 5 hazardous events; SG_01 no unintended braking >= 0.25 g (**ASIL C**, decomposed into C(C) safety mechanisms + QM(C) learned chain); SG_02 detect in time (ASIL A) |
 | [SOTIF analysis](https://pratheswaran.github.io/rcf-front/01_safety/sotif_analysis.html) | 11 known unsafe scenarios: 2 mitigated, 4 accepted with reasons, **5 open**; why a statistical validation target (~3e5 h) is out of reach |
-| [GSN safety case](https://pratheswaran.github.io/rcf-front/01_safety/safety_case.html) | generated from the requirements and tests: 15 solutions, **12 undeveloped goals** shown as gaps |
-| [DVP&R](https://pratheswaran.github.io/rcf-front/04_verification/dvp_r.html) | 19 requirements with test level, acceptance criterion and result (13 / 2 / 3 / 1) |
+| [GSN safety case](https://pratheswaran.github.io/rcf-front/01_safety/safety_case.html) | generated from the requirements and tests: 13 solutions, **14 undeveloped goals** shown as gaps |
+| [DVP&R](https://pratheswaran.github.io/rcf-front/04_verification/dvp_r.html) | 19 requirements with test level, acceptance criterion and result (11 / 4 / 3 / 1) |
 | CI | strict docs build, traceability gate, safety case and DVP&R drift checks, C++ build + gtest, clang-tidy + cppcheck |
 
 ## Known limitations
 - **Not a product:** a demonstration AEB; the HARA values are illustrative and the code was not developed to an ASIL C process.
 - **REQ_SYS_002 failed:** a 50 % lens blockage takes 1.4 s to detect (300 ms required); water on the lens is not detected.
 - **REQ_SYS_011 / 012 failed:** uncertainty under-covers rare cells (truck/bus 0-15 m: 71 %); blur, low light, blockage and misalignment at severity 3 cost more than 20 % mAP.
+- **Two ego-motion checks run offline only:** radar misalignment estimation (REQ_SYS_007) and the CAN-vs-radar consistency monitor (REQ_SYS_008, an ASIL C safety mechanism in the HARA) are verified in Python but not yet in the C++ chain.
 - **Pedestrian localisation** (90 % radius 2-3 m) causes the one remaining nuisance braking in the real-drive campaign.
 - **Evidence is small:** under 1 hour of real driving, one CARLA road, one run per scenario cell, 2 Hz camera in the campaign; end-to-end latency (REQ_SYS_001) and whole-stack resources not yet measured.
 

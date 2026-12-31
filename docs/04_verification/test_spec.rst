@@ -35,7 +35,7 @@ Test Specification
 
 .. test:: Radar yaw-misalignment detection with injected offsets
    :id: TEST_SYS_007
-   :status: passed (nuScenes-mini)
+   :status: partial (algorithm verified offline in Python on nuScenes-mini; not in the C++ chain)
    :verifies: REQ_SYS_007
    :level: dataset
 
@@ -43,10 +43,12 @@ Test Specification
    yaw offsets of 0, +/-0.5, +/-1, +/-2 and +/-3 deg (``tools/ego/misalignment_study.py``). Pass if every
    offset is estimated within 0.3 deg of the injected value (relative to the 0-deg baseline) within 30 s.
    nuScenes-mini result: all offsets recovered, convergence 0.1 to 8.3 s.
+   Deployment status (audit, Dec 31): the algorithm is verified offline in Python only; it does not yet run in
+   the C++ / ROS 2 chain, so the system-level requirement is only partly met.
 
 .. test:: CAN-vs-radar consistency with injected wheel faults
    :id: TEST_SYS_008
-   :status: passed (nuScenes-mini)
+   :status: partial (algorithm verified offline in Python on nuScenes-mini; not in the C++ chain, not reported to the safety monitor)
    :verifies: REQ_SYS_008
    :level: dataset
 
@@ -54,6 +56,8 @@ Test Specification
    frozen wheels) and run the monitor against radar Doppler speed (``tools/ego/consistency_study.py``).
    Pass if no condition is flagged unless the speeds differ by more than 0.5 m/s for longer than 1 s, and
    every such condition is flagged. nuScenes-mini result: 50/50 correct, 2 s slip flagged after 1.03 to 1.13 s.
+   Deployment status (audit, Dec 31): the algorithm is verified offline in Python only; it does not yet run in
+   the C++ / ROS 2 chain and nothing reports an inconsistency to the safety monitor, so the system-level requirement is only partly met.
 
 .. test:: Four-class detection in the forward zone
    :id: TEST_SYS_009

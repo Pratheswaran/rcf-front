@@ -10,14 +10,14 @@
      - planned
      - total
    * - C
-     - 3
-     - 1
+     - 2
+     - 2
      - 1
      - 0
      - 5
    * - A
-     - 10
-     - 0
+     - 9
+     - 1
      - 2
      - 1
      - 13
@@ -28,8 +28,8 @@
      - 0
      - 1
    * - all
-     - 13
-     - 2
+     - 11
+     - 4
      - 3
      - 1
      - 19
@@ -108,7 +108,7 @@
      - :need:`TEST_SYS_007`
      - dataset
      - every offset is estimated within 0.3 deg of the injected value (relative to the 0-deg baseline) within 30 s
-     - **passed**: passed (nuScenes-mini)
+     - **partial**: partial (algorithm verified offline in Python on nuScenes-mini; not in the C++ chain)
      - -
    * - :need:`REQ_SYS_008`
      - C
@@ -117,7 +117,7 @@
      - :need:`TEST_SYS_008`
      - dataset
      - no condition is flagged unless the speeds differ by more than 0.5 m/s for longer than 1 s, and every such condition is flagged
-     - **passed**: passed (nuScenes-mini)
+     - **partial**: partial (algorithm verified offline in Python on nuScenes-mini; not in the C++ chain, not reported to the safety monitor)
      - -
    * - :need:`REQ_SYS_009`
      - A

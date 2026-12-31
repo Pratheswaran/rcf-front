@@ -114,7 +114,8 @@ that stop an erroneous object list from turning into braking, and *QM(C)* for th
 - the safety monitor and its modes (:need:`REQ_SYS_002`, :need:`REQ_SYS_015`, :need:`REQ_SYS_016`), running as
   a separate node on the raw camera image, independent of the monitored chain (freedom from interference,
   ADR-0011);
-- the ego-motion consistency monitor (:need:`REQ_SYS_008`);
+- the ego-motion consistency monitor (:need:`REQ_SYS_008`; verified offline only, not yet in the C++ chain:
+  a gap of this argument);
 - the AEB plausibility logic: confirmation timer, oncoming objects ignored, the path-uncertainty gate
   (:need:`REQ_SYS_019`, ADR-0022).
 

@@ -51,6 +51,13 @@ Known limitations
   not on the node pipeline.
 * Long-range ego path from yaw rate only; a path from lane and road geometry is the real fix for the curve cases.
 
+Erratum (after the tag)
+-----------------------
+An audit after tagging found that :need:`REQ_SYS_007` (radar misalignment estimation) and :need:`REQ_SYS_008`
+(CAN-vs-radar consistency monitor) were marked passed although their algorithms were verified offline in Python
+only and do not run in the C++ chain. Both are now *partial*: 11 passed, 4 partial, 3 failed, 1 planned. The
+counts above are the ones at the tag.
+
 Next
 ----
 After v1.0: coverage report, slim runtime image and ``make report``; end-to-end latency (REQ_SYS_001) and
