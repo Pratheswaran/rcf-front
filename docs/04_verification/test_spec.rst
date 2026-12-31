@@ -5,6 +5,7 @@ Test Specification
    :id: TEST_SYS_001
    :status: planned
    :verifies: REQ_SYS_001
+   :level: replay
 
    Replay 10 nuScenes-front scenes through the full ROS 2 graph and record
    sensor-to-object-list latency; pass if p99 <= 100 ms.
@@ -13,6 +14,7 @@ Test Specification
    :id: TEST_SYS_004
    :status: passed (nuScenes-mini)
    :verifies: REQ_SYS_004
+   :level: dataset
 
    Calibrate the effective wheel radius and wheel-message delay on the training scenes
    (``tools/ego/can_speed_study.py``), then compute the speed RMSE of the rear-wheel
@@ -24,6 +26,7 @@ Test Specification
    :id: TEST_SYS_005
    :status: passed (nuScenes-mini)
    :verifies: REQ_SYS_005
+   :level: dataset
 
    For every front-radar scan while moving, estimate the sensor velocity with RANSAC
    (``tools/ego/radar_comp_diagnostic.py``), compensate all detections, and compute the
@@ -34,6 +37,7 @@ Test Specification
    :id: TEST_SYS_007
    :status: passed (nuScenes-mini)
    :verifies: REQ_SYS_007
+   :level: dataset
 
    Replay every scene with at least 40 usable scans (speed > 3 m/s, yaw rate < 10 deg/s) with injected
    yaw offsets of 0, +/-0.5, +/-1, +/-2 and +/-3 deg (``tools/ego/misalignment_study.py``). Pass if every
@@ -44,6 +48,7 @@ Test Specification
    :id: TEST_SYS_008
    :status: passed (nuScenes-mini)
    :verifies: REQ_SYS_008
+   :level: dataset
 
    Inject five wheel-signal conditions per scene (nominal, tyre +8%, 2 s slip of +2 m/s, 0.6 s slip,
    frozen wheels) and run the monitor against radar Doppler speed (``tools/ego/consistency_study.py``).
@@ -54,6 +59,7 @@ Test Specification
    :id: TEST_SYS_009
    :status: passed (nuScenes trainval, val split)
    :verifies: REQ_SYS_009
+   :level: dataset
 
    Train on the official nuScenes train split and evaluate on all 6,019 validation keyframes in the
    forward zone (0-50 m, +/-32 deg) with ``tools/train/train_bev.py`` (centre-distance AP at 0.5/1/2/4 m).
@@ -64,6 +70,7 @@ Test Specification
    :id: TEST_SYS_010
    :status: passed (forward zone; corridor-only evaluation pending)
    :verifies: REQ_SYS_010
+   :level: dataset
 
    Compute pedestrian + cyclist recall at <= 0.1 false positives per frame for the radar-only,
    camera-only and fused models on the same validation keyframes (``rcf/eval/detection.py``).
@@ -74,6 +81,7 @@ Test Specification
    :id: TEST_SYS_012
    :status: failed (run D: 8 of 12 partial conditions pass at severity 3)
    :verifies: REQ_SYS_012
+   :level: dataset
 
    Run ``tools/eval/robustness_matrix.py`` on every 10th validation keyframe (602 frames) with the
    triggering-condition catalogue at severities 1, 3 and 5 (fixed seeds). Pass if mAP retention at
@@ -84,6 +92,7 @@ Test Specification
    :id: TEST_SYS_017
    :status: passed (mAP criteria; fallback entered 142-215 ms after the loss on fault-injected replays)
    :verifies: REQ_SYS_017
+   :level: dataset, replay
 
    Inject total camera loss and total radar loss (TC-CAM-06, TC-RAD-02) in the robustness matrix with
    the safety monitor and fallback switch active. Pass if the fallback mAP is no lower than the
@@ -104,6 +113,7 @@ Test Specification
    :id: TEST_SYS_011
    :status: failed (5 of 12 class/range cells below 88 % coverage)
    :verifies: REQ_SYS_011
+   :level: dataset
 
    Run ``tools/eval/conformal_calibration.py`` on the frozen model: split validation by recording into a
    calibration and a test half, calibrate 90 % position radii per class and range bin (0-15, 15-30,
@@ -116,6 +126,7 @@ Test Specification
    :id: TEST_SYS_003
    :status: passed (fp16conv engine: -0.03 mAP pt; deployed chain about -0.6 pt, estimated)
    :verifies: REQ_SYS_003
+   :level: dataset
 
    Build the TensorRT engine from the frozen FP32 model and run ``tools/export/eval_trt_map.py --stride 1``:
    the frozen PyTorch FP32 model and the engine on all 6,019 validation keyframes, same evaluation code.
@@ -128,6 +139,7 @@ Test Specification
    :id: TEST_SYS_006
    :status: passed
    :verifies: REQ_SYS_006
+   :level: replay
 
    Replay scene-0061 through ego_motion_node and radar_preproc_node (``reference:=camera``) and compare
    ``/radar/front/features`` with the Python training recipe at the camera timestamp
@@ -141,6 +153,7 @@ Test Specification
    :id: TEST_SYS_013
    :status: passed
    :verifies: REQ_SYS_013
+   :level: replay
 
    Replay scene-0061 through the whole C++ chain including ``tracker_node`` (``tools/replay/run_aeb_replay.sh``)
    and compare ``/perception/tracks`` with the Python tracker run on the node's own inputs
@@ -154,6 +167,7 @@ Test Specification
    :id: TEST_SYS_002
    :status: failed (6 of 7 fault cases within 300 ms; a 50 % lens blockage is detected after 1.4 s)
    :verifies: REQ_SYS_002
+   :level: replay
 
    Write copies of scene-0061 with one fault switched on for 3 s (``tools/replay/inject_faults.py``:
    black frames, 50 % blockage, heavy blur, low-sun glare, camera stream stop, frozen image, radar stream
@@ -173,6 +187,7 @@ Test Specification
    :id: TEST_SYS_015
    :status: passed (one drive, three faults; demonstration)
    :verifies: REQ_SYS_015
+   :level: replay
 
    Replay scene-0003 (the campaign drive with a warning and a braking) through the whole C++ chain with
    the safety monitor off and on, without a fault and with low-sun glare, heavy blur and a radar stream
@@ -187,6 +202,7 @@ Test Specification
    :id: TEST_SYS_018
    :status: passed (object level; one run per speed and brake variant)
    :verifies: REQ_SYS_018
+   :level: simulation
 
    CARLA Town04, ego at 20-80 km/h (all within the FMVSS 127 tolerance of +-1.6 km/h) towards a stopped car in
    its lane, no driver braking; ground-truth objects -> tracker_node -> aeb_node -> brake model (ADR-0020:
@@ -202,6 +218,7 @@ Test Specification
    :id: TEST_SYS_019
    :status: passed (object level; one run per scenario and speed)
    :verifies: REQ_SYS_019
+   :level: simulation
 
    CARLA Town04 (curved road, radius about 140-200 m at the test site), ego at 70 and 80 km/h; pass-through:
    two parked cars at +-3.05 m lateral (4.5 m between their closest wheels); adjacent slow: a car at 30 km/h in
@@ -216,6 +233,7 @@ Test Specification
    :id: TEST_SYS_014
    :status: partial (GPU of fusion_trt measured; whole stack and CPU cores not measured)
    :verifies: REQ_SYS_014
+   :level: simulation
 
    Run the deployed C++ chain (ego_motion, radar_preproc, safety_monitor, fusion_trt with the fusion and both
    fallback engines, tracker, AEB) on a replay and in the CARLA pipeline, and record the GPU memory of every process
@@ -228,6 +246,7 @@ Test Specification
    :id: TEST_SYS_016
    :status: partial (speed limit and ego-motion loss pass on injected replays; both-sensors-lost case not replayed)
    :verifies: REQ_SYS_016
+   :level: replay, simulation
 
    Replay drives with injected faults and drive the CARLA ego above the ODD: ego speed above 70 km/h, ego-motion
    input stopped for more than 200 ms, camera and radar both stopped for more than 250 ms. Pass if the monitor

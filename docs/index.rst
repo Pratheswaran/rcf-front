@@ -41,6 +41,7 @@ RCF-Front Engineering Documentation
 
    04_verification/test_spec
    04_verification/traceability
+   04_verification/dvp_r
    04_verification/reports/week3_ego_motion
    04_verification/reports/week5_perception
    04_verification/reports/week6_robustness

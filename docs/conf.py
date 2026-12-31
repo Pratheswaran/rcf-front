@@ -24,6 +24,7 @@ needs_fields = {
     "verification": {"description": "Verification method", "nullable": True,
                      "schema": {"type": "string", "enum": ["test", "analysis", "review", "inspection"]}},
     "rationale": {"description": "Why this requirement exists", "nullable": True},
+    "level": {"description": "Test level(s): unit, dataset, replay, simulation, analysis", "nullable": True},
     "decision": {"description": "SOTIF decision on a known unsafe scenario", "nullable": True,
                  "schema": {"type": "string", "enum": ["mitigated", "accepted", "open"]}},
 }

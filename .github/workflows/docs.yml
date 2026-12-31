@@ -35,6 +35,8 @@ jobs:
         run: python tools/docs/check_traceability.py docs/_build/html/needs.json
       - name: GSN safety case up to date with the needs
         run: python tools/docs/gsn_from_needs.py docs/_build/html/needs.json --check
+      - name: DVP&R up to date with the needs
+        run: python tools/docs/dvpr_from_needs.py docs/_build/html/needs.json --check
       - uses: actions/upload-pages-artifact@v3
         with:
           path: docs/_build/html
