@@ -95,6 +95,7 @@ times. Rates are those of the nuScenes recordings used for replay.
        required and requested deceleration, ego twist used. Demonstration consumer, not a production AEB
 
 Latency budget (node processing, p99): ego_motion 2 ms, radar_preproc 5 ms, fusion_trt 30 ms, tracker 5 ms, aeb_demo 1 ms,
-safety_monitor 3 ms (planned budget; measured 22-24 ms, see the Week 11 report);
+safety_monitor 3 ms (planned budget, not met: 22-24 ms in the Week 11 replay; with the half-size decode of
+ADR-0024 4.5 ms per frame alone and 13.4 ms median during replay);
 end to end <= 100 ms (REQ_SYS_001). Measured so far: ego_motion 0.5 ms max, radar_preproc 0.45 ms max per
 cloud, fusion_trt 27.9 ms p99 (Week 9 report), tracker step 0.72-0.96 ms p99 (Week 10 replay).

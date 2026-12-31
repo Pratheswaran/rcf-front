@@ -11,8 +11,9 @@
 //                                              (AEB demo: new escalations capped at FCW, REQ_SYS_015)
 //             /diagnostics                     diagnostic_msgs/DiagnosticArray (OK / WARN / ERROR by mode)
 //
-// The image is decoded and resized exactly as fusion_trt does (libjpeg-turbo, Pillow-exact antialiased resize to
-// 800x448), i.e. the image the thresholds were calibrated on. Image and radar features are paired by exact stamp;
+// The image is decoded with libjpeg's scaled decode at 1/decode_scale (default 2: 800x450, as Pillow's Image.draft;
+// Step 75: 4.5 instead of 11.9 ms per frame, 1 of 3,000 keyframe decisions changed) and resized Pillow-exact
+// (antialiased) to 800x448; decode_scale 1 = the full decode fusion_trt uses. Image and radar features are paired by exact stamp;
 // an image whose features have not arrived within radar_wait_s counts as radar lost. A frame whose block-grey
 // grid changed by less than cam_frozen_change against the previous frame is frozen (counts as camera lost).
 // Stream watchdogs (Step 66, thresholds from tools/eval/stream_timing_study.py): no camera frame for
@@ -79,6 +80,7 @@ class MonitorNode : public rclcpp::Node {
     thr_.cam_info_bright = declare_parameter("cam_info_bright", thr_.cam_info_bright);
     tb_ = mon::TemporalBlockage(thr_);
     radar_wait_s_ = declare_parameter("radar_wait_s", 0.2);
+    decode_scale_ = static_cast<int>(declare_parameter("decode_scale", static_cast<int64_t>(2)));
     camera_timeout_s_ = declare_parameter("camera_timeout_s", 0.25);
     radar_timeout_s_ = declare_parameter("radar_timeout_s", 0.25);
 
@@ -162,7 +164,7 @@ class MonitorNode : public rclcpp::Node {
                                            static_cast<std::int64_t>(img.header.stamp.nanosec)) * 1e-9;
     const double speed = speed_;
     try {
-      const auto full = jpeg_.decode(img.data.data(), img.data.size());
+      const auto full = jpeg_.decode(img.data.data(), img.data.size(), decode_scale_);
       const auto small = rcf_fusion_trt::resizeBilinearAA(full, kW, kH);
       change = fc_.update(small.rgb.data(), kW, kH);
       frozen = change < thr_.cam_frozen_change;
@@ -286,6 +288,7 @@ class MonitorNode : public rclcpp::Node {
   mon::Thresholds thr_;
   mon::ModeStateMachine sm_;
   double radar_wait_s_ = 0.2, camera_timeout_s_ = 0.25, radar_timeout_s_ = 0.25;
+  int decode_scale_ = 2;
   mon::FrameChange fc_;
   mon::TemporalBlockage tb_;
   double speed_ = 0.0;

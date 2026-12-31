@@ -18,8 +18,9 @@ class JpegDecoder {
   JpegDecoder(const JpegDecoder&) = delete;
   JpegDecoder& operator=(const JpegDecoder&) = delete;
 
-  // Throws std::runtime_error on corrupt data.
-  ImageU8 decode(const uint8_t* data, size_t size);
+  // Throws std::runtime_error on corrupt data. scale_denom > 1 decodes at 1/scale_denom size with libjpeg's
+  // scaled inverse DCT (as Pillow's Image.draft), much cheaper than a full decode followed by a resize.
+  ImageU8 decode(const uint8_t* data, size_t size, int scale_denom = 1);
 
  private:
   void* handle_ = nullptr;

@@ -66,8 +66,11 @@ def load_jpegs(bag: Path) -> dict:
     return out
 
 
-def reference_image(jpeg: bytes) -> np.ndarray:
-    img = Image.open(io.BytesIO(jpeg)).convert("RGB").resize((W, H), Image.BILINEAR)
+def reference_image(jpeg: bytes, scale: int = 2) -> np.ndarray:
+    img = Image.open(io.BytesIO(jpeg))
+    if scale > 1:                              # libjpeg scaled decode, as the node's decode_scale (Step 75)
+        img.draft("RGB", (img.width // scale, img.height // scale))
+    img = img.convert("RGB").resize((W, H), Image.BILINEAR)
     return np.ascontiguousarray(np.asarray(img).transpose(2, 0, 1))
 
 
@@ -116,6 +119,7 @@ def main() -> None:
     ap.add_argument("--bag", default="outputs/mcap/scene-0061")
     ap.add_argument("--fault", default=None, help="<bag>.fault.json written by inject_faults.py")
     ap.add_argument("--tol", type=float, default=1e-9, help="relative tolerance on the camera metrics")
+    ap.add_argument("--decode-scale", type=int, default=2, help="must match the node parameter decode_scale")
     ap.add_argument("--startup", type=float, default=1.0, help="seconds after the first frame not counted as false alarms")
     ap.add_argument("--idle", type=float, default=5.0)
     ap.add_argument("--timeout", type=float, default=240.0)
@@ -183,7 +187,7 @@ def main() -> None:
         s = stamp_ns(m.header.stamp)
         if s not in jpegs:
             sys.exit(f"health message for stamp {s} has no camera frame in the recording")
-        img = reference_image(jpegs[s])
+        img = reference_image(jpegs[s], args.decode_scale)
         change = fc.update(img)
         frozen = change < thr.cam_frozen_change
         n_frozen += frozen
