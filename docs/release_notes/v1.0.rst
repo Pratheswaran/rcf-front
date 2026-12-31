@@ -1,0 +1,58 @@
+Release v1.0: closed-loop CARLA validation, safety case and static analysis
+===========================================================================
+
+:Date: 2026-12-31
+:Scope: Weeks 12 and 13 of the plan (original target Apr 11, 2027), on top of v0.3
+:Frozen model: unchanged, ``rcf_fusion_v0.2`` (run D), deployed as a TensorRT mixed-FP16 engine, plus the
+               radar-only and camera-only engines of the fallback path
+
+Included
+--------
+* **CARLA 0.9.16 closed loop** (Town04, 20 Hz synchronous, native ROS 2): sim driver with the nuScenes sensor
+  layout and vehicle signals, sensor adapter (camera intrinsics from FOV, radar velocity scale, ground filter),
+  first-order brake model, object-level AEB SIL with FMVSS 127-style stopped-lead and false-activation scenarios,
+  perception domain-gap measurement (ADR-0014 to ADR-0020).
+* **AEB decision logic:** required-deceleration staging (ADR-0021) and a path-uncertainty gate calibrated on the
+  path error of 979 real drives (ADR-0022); same logic in Python and C++.
+* **Safety monitor:** temporal camera blockage check (ADR-0023), half-size JPEG decode (ADR-0024), ODD speed check
+  and ego-motion watchdog (REQ_SYS_016).
+* **C++ single-sensor fallback path:** radar-only and camera-only TensorRT engines selected by the monitor's mode
+  in ``fusion_trt``; radar referenced to its own scan time when the camera is silent (ADR-0025).
+* **Safety engineering:** simplified HARA with ASIL-rated safety goals, SOTIF analysis (11 known unsafe
+  scenarios), GSN safety case and DVP&R generated from the requirements and tests; CI checks traceability and
+  fails if the safety case or DVP&R is out of date.
+* **Static analysis:** clang-tidy and cppcheck clean (46 findings -> 0, regression replays unchanged), CI job.
+* **README** rewritten for v1.0 with an architecture diagram.
+
+Verification status
+-------------------
+19 system requirements (5 ASIL C, 13 ASIL A, 1 QM): 13 passed, 2 partial, 3 failed, 1 planned
+(:doc:`../04_verification/dvp_r`).
+Passed in this release: :need:`REQ_SYS_018` (stopped lead vehicle, CARLA object level), :need:`REQ_SYS_019`
+(false activation, CARLA object level).
+Partial: :need:`REQ_SYS_014` (GPU of fusion_trt measured, whole stack not), :need:`REQ_SYS_016` (speed limit and
+ego-motion loss on injected replays; both-sensors-lost case not replayed).
+Failed: :need:`REQ_SYS_002` (50 % lens blockage detected after 1.4 s, 300 ms required), :need:`REQ_SYS_011`
+(5 of 12 uncertainty cells below 88 %), :need:`REQ_SYS_012` (4 partial degradations below 80 % mAP retention).
+Planned: :need:`REQ_SYS_001` (end-to-end latency).
+New requirements in this release: REQ_SYS_018, REQ_SYS_019. Safety analysis: :doc:`../01_safety/hara`,
+:doc:`../01_safety/sotif_analysis`, :doc:`../01_safety/safety_case`.
+
+Known limitations
+-----------------
+* A demonstration AEB: HARA values are illustrative and the code was not developed to an ASIL C process.
+* CARLA results are at object level; simulated perception differs from real perception (recall 46-79 %, forward
+  bias 1.3-1.6 m), so sensor-level closed-loop runs are open.
+* Evidence is small: under 1 hour of real driving, one CARLA road, one run per scenario cell; a statistical
+  validation target for unintended braking is out of reach (SOTIF analysis).
+* Open SOTIF scenarios: pedestrian position error, lens blockage and water, uncertainty coverage, monitor false
+  alarms, wet-road friction.
+* Monitor processing 13.4 ms per frame on replay against a 3 ms budget; thresholds calibrated on cached images,
+  not on the node pipeline.
+* Long-range ego path from yaw rate only; a path from lane and road geometry is the real fix for the curve cases.
+
+Next
+----
+After v1.0: coverage report, slim runtime image and ``make report``; end-to-end latency (REQ_SYS_001) and
+whole-stack resources (REQ_SYS_014); both-sensors-lost replay and a CARLA drive above 70 km/h; sensor-level CARLA
+runs; monitor calibration on the node pipeline.

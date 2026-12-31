@@ -62,6 +62,7 @@ RCF-Front Engineering Documentation
    :maxdepth: 1
    :caption: Releases
 
+   release_notes/v1.0
    release_notes/v0.3
    release_notes/v0.2
    release_notes/v0.1

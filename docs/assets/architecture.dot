@@ -1,0 +1,26 @@
+// RCF-Front architecture (README). Render: dot -Tsvg docs/assets/architecture.dot -o docs/assets/architecture.svg
+digraph RCF {
+  rankdir=LR; nodesep=0.3; ranksep=0.4; bgcolor="white"; newrank=true;
+  node [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=11, fillcolor="#EEF3FA", color="#5A7BA6", margin="0.12,0.06"];
+  edge [color="#555555", fontname="Helvetica", fontsize=9, arrowsize=0.7];
+
+  src    [label="Sensors\nnuScenes replay (MCAP)\nor CARLA closed loop\n+ fault injection", fillcolor="#FFFFFF", color="#888888"];
+  ego    [label="ego_motion\nbicycle EKF on CAN\n(wheels, IMU, steering)"];
+  radar  [label="radar_preproc\nDoppler + lever-arm comp.\n5 scans at camera time"];
+  fusion [label="fusion_trt\nTensorRT FP16 BEV fusion\n+ radar-only / camera-only"];
+  track  [label="tracker\nUKF · Hungarian · TTC"];
+  aeb    [label="aeb_demo\nTTC + required decel.\npath-uncertainty gate", fillcolor="#FBEFD9", color="#B5873A"];
+  mon    [label="safety_monitor (independent)\nimage checks · temporal blockage\nwatchdogs · ODD speed", fillcolor="#F6DADA", color="#A85454"];
+  out    [label="FCW / brake", style="rounded", fillcolor="#FFFFFF", color="#888888"];
+
+  src -> ego [label="CAN"]; src -> radar [label="radar"]; src -> fusion [label="camera"];
+  ego -> radar [label="ego twist"];
+  radar -> fusion;
+  fusion -> track [label="objects\n+ 90 % radius"];
+  track -> aeb;
+  aeb -> out;
+  src -> mon [style=dotted, label="raw camera, radar, twist"];
+  mon -> fusion [label="mode → engine", color="#A85454", fontcolor="#A85454"];
+  mon -> aeb [label="degraded → warn only", color="#A85454", fontcolor="#A85454"];
+  { rank=same; radar; mon; }
+}
