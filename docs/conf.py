@@ -11,6 +11,7 @@ needs_id_regex = r"^[A-Z0-9_]{5,}$"
 needs_build_json = True
 needs_types = [   # sphinx-needs defaults plus safety goals (Week 13, HARA)
     {"directive": "sg", "title": "Safety goal", "prefix": "SG_", "color": "#F4B6B6", "style": "node"},
+    {"directive": "sot", "title": "SOTIF scenario", "prefix": "SOT_", "color": "#D7C4E8", "style": "node"},
     {"directive": "req", "title": "Requirement", "prefix": "R_", "color": "#BFD8D2", "style": "node"},
     {"directive": "spec", "title": "Specification", "prefix": "S_", "color": "#FEDCD2", "style": "node"},
     {"directive": "impl", "title": "Implementation", "prefix": "I_", "color": "#DF744A", "style": "node"},
@@ -22,8 +23,12 @@ needs_fields = {
     "verification": {"description": "Verification method", "nullable": True,
                      "schema": {"type": "string", "enum": ["test", "analysis", "review", "inspection"]}},
     "rationale": {"description": "Why this requirement exists", "nullable": True},
+    "decision": {"description": "SOTIF decision on a known unsafe scenario", "nullable": True,
+                 "schema": {"type": "string", "enum": ["mitigated", "accepted", "open"]}},
 }
 needs_links = {
     "satisfies": {"incoming": "is satisfied by", "outgoing": "satisfies"},
     "verifies": {"incoming": "is verified by", "outgoing": "verifies"},
+    "affects": {"incoming": "is affected by", "outgoing": "affects"},
+    "addressed_by": {"incoming": "addresses", "outgoing": "addressed by"},
 }

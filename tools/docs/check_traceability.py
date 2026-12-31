@@ -7,7 +7,10 @@ Reads the needs.json that sphinx-needs writes (needs_build_json) and fails if:
   3. a safety goal is satisfied by no requirement,
   4. a requirement is verified by no test (any status: planned tests count as a defined verification; their
      status is reported, and the DVP&R lists them as open),
-  5. a test verifies a need that is not a requirement.
+  5. a test verifies a need that is not a requirement,
+  6. a SOTIF scenario (sot) has no decision, affects no safety goal, links a requirement that does not exist, or is
+     'mitigated' without naming the requirement that mitigates it.
+Open SOTIF scenarios are listed (not a failure: an open item is a recorded decision).
 Prints a matrix and the open (not passed) verifications. Exit code 1 on any violation.
 Example: python tools/docs/check_traceability.py docs/_build/html/needs.json
 """
@@ -25,6 +28,7 @@ def main():
     reqs = {k: v for k, v in needs.items() if v["type"] == "req"}
     sgs = {k: v for k, v in needs.items() if v["type"] == "sg"}
     tests = {k: v for k, v in needs.items() if v["type"] == "test"}
+    sots = {k: v for k, v in needs.items() if v["type"] == "sot"}
     verified_by, satisfied_by = {}, {}
     errors = []
     for tid, t in tests.items():
@@ -51,6 +55,16 @@ def main():
             errors.append(f"{rid}: ASIL {asil} above every goal it satisfies")
         if not verified_by.get(rid):
             errors.append(f"{rid}: no test verifies it")
+    for sid, x in sorted(sots.items()):
+        dec, goals, reqs_x = x.get("decision"), x.get("affects", []), x.get("addressed_by", [])
+        if dec not in ("mitigated", "accepted", "open"):
+            errors.append(f"{sid}: no SOTIF decision")
+        if not goals:
+            errors.append(f"{sid}: affects no safety goal")
+        errors += [f"{sid}: affects {g}, which is not a safety goal" for g in goals if g not in sgs]
+        errors += [f"{sid}: addressed by {r}, which is not a requirement" for r in reqs_x if r not in reqs]
+        if dec == "mitigated" and not reqs_x:
+            errors.append(f"{sid}: mitigated but names no requirement")
     for gid in sgs:
         if not satisfied_by.get(gid):
             errors.append(f"{gid}: no requirement satisfies it")
@@ -67,6 +81,11 @@ def main():
     print(f"open verifications (not passed): {len(open_items)}")
     for o in open_items:
         print(f"  {o}")
+    count = {d: sum(x.get("decision") == d for x in sots.values()) for d in ("mitigated", "accepted", "open")}
+    print(f"SOTIF scenarios: {len(sots)} ({count['mitigated']} mitigated, {count['accepted']} accepted, "
+          f"{count['open']} open)")
+    for sid in sorted(s for s, x in sots.items() if x.get("decision") == "open"):
+        print(f"  open: {sid} {sots[sid].get('title', '')}")
     if errors:
         print(f"TRACEABILITY FAILED: {len(errors)} violation(s)")
         for e in errors:
