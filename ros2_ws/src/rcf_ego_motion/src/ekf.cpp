@@ -4,9 +4,9 @@
 
 namespace rcf::ego {
 
-SpeedYawEkf::SpeedYawEkf(const EkfNoise& noise, double v0) : n_(noise) {
+SpeedYawEkf::SpeedYawEkf(const EkfNoise& noise, double v0)
+    : n_(noise), p_(Eigen::Vector4d(1.0, 0.1, 1.0, 0.01 * 0.01).asDiagonal()) {
   x_ << v0, 0.0, 0.0, 0.0;
-  p_ = Eigen::Vector4d(1.0, 0.1, 1.0, 0.01 * 0.01).asDiagonal();
 }
 
 void SpeedYawEkf::predict(double dt) {

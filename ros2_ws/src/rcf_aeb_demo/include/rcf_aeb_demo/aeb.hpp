@@ -78,7 +78,7 @@ bool pathConfirmed(const Target& t, double ego_v, double ego_w, const AebParams&
 
 class Aeb {
  public:
-  explicit Aeb(AebParams p = {}) : p_(p) {}
+  explicit Aeb(const AebParams& p = {}) : p_(p) {}
   Command step(double t, double ego_v, double ego_w, const std::vector<Target>& targets, bool degraded = false);
   State state() const { return state_; }
   const AebParams& params() const { return p_; }

@@ -12,12 +12,11 @@ using rcf::ego::ReorderBuffer;
 TEST(ReorderBuffer, ShuffledWithinWindowComesOutSorted) {
   std::vector<MeasEvent> ev;
   for (int i = 0; i < 2000; ++i) ev.push_back({0.01 * i, static_cast<MeasKind>(i % 3), static_cast<double>(i)});
-  std::vector<MeasEvent> arrival = ev;
   std::mt19937 gen(3);
   std::uniform_real_distribution<double> jitter(0.0, 0.015);   // arrival delay < 20 ms window
   std::vector<std::pair<double, MeasEvent>> keyed;
   for (const auto& e : ev) keyed.emplace_back(e.t + jitter(gen), e);
-  std::stable_sort(keyed.begin(), keyed.end(), [](auto& a, auto& b) { return a.first < b.first; });
+  std::stable_sort(keyed.begin(), keyed.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
   ReorderBuffer buf(0.02);
   std::vector<MeasEvent> out;
   for (const auto& [_, e] : keyed) {

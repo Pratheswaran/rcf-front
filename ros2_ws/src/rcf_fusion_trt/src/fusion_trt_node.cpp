@@ -32,6 +32,9 @@
 #include <string>
 #include <vector>
 
+#include <builtin_interfaces/msg/time.hpp>
+#include <exception>
+
 #include <rclcpp/rclcpp.hpp>
 #include <sensor_msgs/msg/camera_info.hpp>
 #include <sensor_msgs/msg/compressed_image.hpp>
@@ -124,21 +127,21 @@ class FusionTrtNode : public rclcpp::Node {
     pub_ = create_publisher<MarkerArray>("/perception/detections", rclcpp::QoS(10));
     const auto sensor = rclcpp::SensorDataQoS().keep_last(10);
     img_sub_ = create_subscription<CompressedImage>("/camera/front/image/compressed", sensor,
-        [this](CompressedImage::ConstSharedPtr m) {
+        [this](const CompressedImage::ConstSharedPtr& m) {
           images_[toUs(m->header.stamp)] = {m, std::chrono::steady_clock::now()};
           tryProcess();
         });
     info_sub_ = create_subscription<CameraInfo>("/camera/front/camera_info", sensor,
-        [this](CameraInfo::ConstSharedPtr m) { info_ = m; });
+        [this](const CameraInfo::ConstSharedPtr& m) { info_ = m; });
     radar_sub_ = create_subscription<PointCloud2>("/radar/front/features", rclcpp::QoS(10),
-        [this](PointCloud2::ConstSharedPtr m) {
+        [this](const PointCloud2::ConstSharedPtr& m) {
           radar_[toUs(m->header.stamp)] = {m, std::chrono::steady_clock::now()};
           tryProcess();
         });
     health_sub_ = create_subscription<rcf_msgs::msg::SensorHealth>("/safety/health", rclcpp::QoS(20),
-        [this](rcf_msgs::msg::SensorHealth::ConstSharedPtr m) { mode_ = m->mode; });
+        [this](const rcf_msgs::msg::SensorHealth::ConstSharedPtr& m) { mode_ = m->mode; });
     pair_timer_ = create_wall_timer(std::chrono::milliseconds(20), [this] { tryProcess(); });
-    auto on_tf = [this](tf2_msgs::msg::TFMessage::ConstSharedPtr m) { onTf(*m); };
+    auto on_tf = [this](const tf2_msgs::msg::TFMessage::ConstSharedPtr& m) { onTf(*m); };
     tf_sub_ = create_subscription<tf2_msgs::msg::TFMessage>("/tf", rclcpp::QoS(100), on_tf);
     tf_static_sub_ = create_subscription<tf2_msgs::msg::TFMessage>("/tf_static", rclcpp::QoS(10).transient_local(), on_tf);
     stats_timer_ = create_wall_timer(std::chrono::seconds(5), [this] { logStats(); });
@@ -176,8 +179,8 @@ class FusionTrtNode : public rclcpp::Node {
                            2 * (b * d - a * c), 2 * (c * d + a * b), 1 - 2 * (b * b + c * c)};
       const double T[3] = {t.x, t.y, t.z};
       for (int r = 0; r < 3; ++r) {
-        for (int k = 0; k < 3; ++k) ego_from_cam_[static_cast<std::size_t>(r * 4 + k)] = static_cast<float>(R[r * 3 + k]);
-        ego_from_cam_[static_cast<std::size_t>(r * 4 + 3)] = static_cast<float>(T[r]);
+        for (int k = 0; k < 3; ++k) ego_from_cam_[static_cast<std::size_t>(r) * 4 + static_cast<std::size_t>(k)] = static_cast<float>(R[r * 3 + k]);
+        ego_from_cam_[static_cast<std::size_t>(r) * 4 + 3] = static_cast<float>(T[r]);
       }
       ego_from_cam_[12] = ego_from_cam_[13] = ego_from_cam_[14] = 0.0f;
       ego_from_cam_[15] = 1.0f;
@@ -229,9 +232,19 @@ class FusionTrtNode : public rclcpp::Node {
 
   void process(std::int64_t stamp, const Timed<CompressedImage>* img_in, const Timed<PointCloud2>* radar_in) {
     const auto t0 = std::chrono::steady_clock::now();
-    const auto paired = radar_in && img_in ? std::max(img_in->arrival, radar_in->arrival)
-                                           : img_in ? img_in->arrival : radar_in->arrival;
-    const auto& header_stamp = img_in ? img_in->msg->header.stamp : radar_in->msg->header.stamp;
+    // header stamp from the image when there is one; 'paired' = when the last needed input arrived
+    const builtin_interfaces::msg::Time* stamp_src = nullptr;
+    std::chrono::steady_clock::time_point paired{};
+    if (img_in != nullptr) {
+      stamp_src = &img_in->msg->header.stamp;
+      paired = radar_in != nullptr ? std::max(img_in->arrival, radar_in->arrival) : img_in->arrival;
+    } else if (radar_in != nullptr) {
+      stamp_src = &radar_in->msg->header.stamp;
+      paired = radar_in->arrival;
+    } else {
+      return;   // nothing to process (callers always pass at least one input)
+    }
+    const auto& header_stamp = *stamp_src;
     // perception path from the safety monitor's active mode (fusion if the fallback engine is not loaded)
     using SH = rcf_msgs::msg::SensorHealth;
     using DO = rcf_msgs::msg::DetectedObjectArray;
@@ -421,14 +434,19 @@ class FusionTrtNode : public rclcpp::Node {
 };
 
 int main(int argc, char** argv) {
-  rclcpp::init(argc, argv);
+  // no exception may leave main (bugprone-exception-escape): report it and exit with an error code
   try {
-    rclcpp::spin(std::make_shared<FusionTrtNode>());
-  } catch (const std::exception& e) {
-    fprintf(stderr, "fusion_trt: %s\n", e.what());
+    rclcpp::init(argc, argv);
+    {
+      auto node = std::make_shared<FusionTrtNode>();
+      rclcpp::spin(node);
+    }
     rclcpp::shutdown();
-    return 1;
+    return 0;
+  } catch (const std::exception& e) {
+    RCLCPP_FATAL(rclcpp::get_logger("fusion_trt"), "%s", e.what());
+  } catch (...) {
+    RCLCPP_FATAL(rclcpp::get_logger("fusion_trt"), "unknown exception");
   }
-  rclcpp::shutdown();
-  return 0;
+  return 1;
 }

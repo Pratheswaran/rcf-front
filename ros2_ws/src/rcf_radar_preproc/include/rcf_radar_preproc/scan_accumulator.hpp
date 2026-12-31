@@ -29,7 +29,7 @@ struct AccumulatedOutput {
 
 class ScanAccumulator {
  public:
-  ScanAccumulator(const Eigen::Matrix4d& ego_from_radar, int max_scans = 5, double max_age_s = 0.5)
+  explicit ScanAccumulator(const Eigen::Matrix4d& ego_from_radar, int max_scans = 5, double max_age_s = 0.5)
       : ego_from_radar_(ego_from_radar), max_scans_(max_scans), max_age_s_(max_age_s) {}
 
   // Add the newest scan and accumulate it with the kept ones. Returns nullopt if odometry cannot give a

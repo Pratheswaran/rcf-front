@@ -6,9 +6,9 @@ name: cpp
 on:
   push:
     branches: [main]
-    paths: ["ros2_ws/**", ".github/workflows/cpp.yml"]
+    paths: ["ros2_ws/**", "tools/ci/**", ".github/workflows/cpp.yml"]
   pull_request:
-    paths: ["ros2_ws/**", ".github/workflows/cpp.yml"]
+    paths: ["ros2_ws/**", "tools/ci/**", ".github/workflows/cpp.yml"]
   workflow_dispatch:
 
 permissions:
@@ -49,4 +49,42 @@ jobs:
         with:
           name: ctest-results
           path: ros2_ws/build/*/test_results/
+          if-no-files-found: ignore
+
+  # clang-tidy (ros2_ws/.clang-tidy) and cppcheck on every C++ source the build compiles; any finding fails the job.
+  # Same script as the local run (tools/ci/static_analysis_docker.sh). Without TensorRT on the runner, the TensorRT
+  # sources of rcf_fusion_trt are not built here and are covered by the local run only.
+  static-analysis:
+    runs-on: ubuntu-22.04
+    container: ros:humble-ros-base
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies (rosdep), clang-tidy and cppcheck
+        run: |
+          apt-get update
+          rosdep update --rosdistro humble
+          rosdep install --from-paths ros2_ws/src --ignore-src --rosdistro humble -y
+          apt-get install -y clang-tidy cppcheck
+
+      - name: Build with compile commands
+        run: |
+          source /opt/ros/humble/setup.bash
+          cd ros2_ws
+          colcon build --cmake-args -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+
+      - name: Static analysis (clang-tidy + cppcheck)
+        run: |
+          source /opt/ros/humble/setup.bash
+          LOG=static_analysis.log bash tools/ci/static_analysis.sh
+
+      - name: Upload analysis log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: static-analysis-log
+          path: static_analysis.log
           if-no-files-found: ignore

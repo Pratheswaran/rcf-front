@@ -33,6 +33,8 @@
 #include <Eigen/Geometry>
 #include <geometry_msgs/msg/twist_with_covariance_stamped.hpp>
 #include <tf2_msgs/msg/tf_message.hpp>
+#include <exception>
+
 #include <rclcpp/rclcpp.hpp>
 #include <sensor_msgs/msg/point_cloud2.hpp>
 #include <sensor_msgs/point_cloud2_iterator.hpp>
@@ -85,7 +87,7 @@ class RadarPreprocNode : public rclcpp::Node {
       feat_pub_ = create_publisher<PointCloud2>("/radar/front/features", rclcpp::QoS(10));
       cam_sub_ = create_subscription<sensor_msgs::msg::CameraInfo>(
           "/camera/front/camera_info", rclcpp::SensorDataQoS().keep_last(20),
-          [this](sensor_msgs::msg::CameraInfo::ConstSharedPtr m) {
+          [this](const sensor_msgs::msg::CameraInfo::ConstSharedPtr& m) {
             pending_cam_.push_back({toUs(m->header.stamp), std::chrono::steady_clock::now()});
             last_cam_ = std::chrono::steady_clock::now();
             processPending();
@@ -93,15 +95,15 @@ class RadarPreprocNode : public rclcpp::Node {
     }
     pub_ = create_publisher<PointCloud2>("/radar/front/accumulated", rclcpp::QoS(10));
     twist_sub_ = create_subscription<TwistWithCovarianceStamped>(
-        "/ego/twist", rclcpp::QoS(200), [this](TwistWithCovarianceStamped::ConstSharedPtr m) {
+        "/ego/twist", rclcpp::QoS(200), [this](const TwistWithCovarianceStamped::ConstSharedPtr& m) {
           odom_.add(toSec(m->header.stamp), m->twist.twist.linear.x, m->twist.twist.angular.z);
           processPending();
         });
     radar_sub_ = create_subscription<PointCloud2>(
         "/radar/front/points", rclcpp::SensorDataQoS().keep_last(20),
-        [this](PointCloud2::ConstSharedPtr m) { onRadar(*m); });
+        [this](const PointCloud2::ConstSharedPtr& m) { onRadar(*m); });
     if (use_tf_mount_) {
-      auto on_tf = [this](tf2_msgs::msg::TFMessage::ConstSharedPtr m) { onTf(*m); };
+      auto on_tf = [this](const tf2_msgs::msg::TFMessage::ConstSharedPtr& m) { onTf(*m); };
       tf_sub_ = create_subscription<tf2_msgs::msg::TFMessage>("/tf", rclcpp::QoS(100), on_tf);
       tf_static_sub_ = create_subscription<tf2_msgs::msg::TFMessage>(
           "/tf_static", rclcpp::QoS(10).transient_local(), on_tf);
@@ -371,8 +373,19 @@ class RadarPreprocNode : public rclcpp::Node {
 };
 
 int main(int argc, char** argv) {
-  rclcpp::init(argc, argv);
-  rclcpp::spin(std::make_shared<RadarPreprocNode>());
-  rclcpp::shutdown();
-  return 0;
+  // no exception may leave main (bugprone-exception-escape): report it and exit with an error code
+  try {
+    rclcpp::init(argc, argv);
+    {
+      auto node = std::make_shared<RadarPreprocNode>();
+      rclcpp::spin(node);
+    }
+    rclcpp::shutdown();
+    return 0;
+  } catch (const std::exception& e) {
+    RCLCPP_FATAL(rclcpp::get_logger("radar_preproc_node"), "%s", e.what());
+  } catch (...) {
+    RCLCPP_FATAL(rclcpp::get_logger("radar_preproc_node"), "unknown exception");
+  }
+  return 1;
 }

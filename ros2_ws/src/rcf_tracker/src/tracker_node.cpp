@@ -10,6 +10,8 @@
 // radar node), never a map pose. A frame waits up to `wait_for_odom_s` for twist samples covering its stamp;
 // after that the last twist is extrapolated. Output = confirmed tracks updated within `output_max_misses`
 // frames (0 = the "no_coast" configuration chosen on validation half A in Week 10).
+#include <exception>
+
 #include <rclcpp/rclcpp.hpp>
 
 #include <geometry_msgs/msg/twist_with_covariance_stamped.hpp>
@@ -49,7 +51,7 @@ class TrackerNode : public rclcpp::Node {
     tracks_pub_ = create_publisher<TrackedObjectArray>("/perception/tracks", rclcpp::QoS(10));
     odom_pub_ = create_publisher<nav_msgs::msg::Odometry>("/tracker/ego_odometry", rclcpp::QoS(10));
     twist_sub_ = create_subscription<TwistWithCovarianceStamped>(
-        "/ego/twist", rclcpp::QoS(200), [this](TwistWithCovarianceStamped::ConstSharedPtr m) {
+        "/ego/twist", rclcpp::QoS(200), [this](const TwistWithCovarianceStamped::ConstSharedPtr& m) {
           const double t = toSec(m->header.stamp);
           odom_.add(t, m->twist.twist.linear.x, m->twist.twist.angular.z);
           twists_.push_back({t, m->twist.twist.linear.x, m->twist.twist.angular.z});
@@ -57,7 +59,7 @@ class TrackerNode : public rclcpp::Node {
           flush(false);
         });
     obj_sub_ = create_subscription<DetectedObjectArray>(
-        "/perception/objects", rclcpp::QoS(20), [this](DetectedObjectArray::ConstSharedPtr m) {
+        "/perception/objects", rclcpp::QoS(20), [this](const DetectedObjectArray::ConstSharedPtr& m) {
           pending_.push_back({m, now()});
           flush(false);
         });
@@ -73,7 +75,7 @@ class TrackerNode : public rclcpp::Node {
     std::printf("tracker_node: %zu frames, %zu confirmed track outputs, %zu extrapolated poses, "
                 "step median %.0f us / p99 %.0f us / max %.0f us\n",
                 step_us_.size(), outputs_, extrapolated_, q(0.5), q(0.99), step_us_.back());
-    std::fflush(stdout);
+    (void)std::fflush(stdout);
   }
 
  private:
@@ -190,11 +192,19 @@ class TrackerNode : public rclcpp::Node {
 };
 
 int main(int argc, char** argv) {
-  rclcpp::init(argc, argv);
-  {
-    auto node = std::make_shared<TrackerNode>();
-    rclcpp::spin(node);
+  // no exception may leave main (bugprone-exception-escape): report it and exit with an error code
+  try {
+    rclcpp::init(argc, argv);
+    {
+      auto node = std::make_shared<TrackerNode>();
+      rclcpp::spin(node);
+    }
+    rclcpp::shutdown();
+    return 0;
+  } catch (const std::exception& e) {
+    RCLCPP_FATAL(rclcpp::get_logger("tracker_node"), "%s", e.what());
+  } catch (...) {
+    RCLCPP_FATAL(rclcpp::get_logger("tracker_node"), "unknown exception");
   }
-  rclcpp::shutdown();
-  return 0;
+  return 1;
 }

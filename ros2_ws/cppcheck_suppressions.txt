@@ -1,0 +1,8 @@
+// cppcheck suppressions for the RCF-Front C++ packages, with reasons (one id per line, used by tools/ci/static_analysis.sh)
+// The numeric loops mirror the Python reference line by line for the golden-output tests; STL-algorithm rewrites are style only.
+useStlAlgorithm
+// System and ROS headers are not analysed.
+missingIncludeSystem
+missingInclude
+// Eigen comma initialisers (m << a, b, c;) read as a suspicious ',' operator by cppcheck; all hits checked.
+constStatement

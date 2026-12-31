@@ -40,7 +40,7 @@ void report(const char* name, std::vector<double> v) {
 
 int main(int argc, char** argv) {
   if (argc < 2) {
-    std::fprintf(stderr, "usage: monitor_bench <dir> [max_files] [hash_csv]\n");
+    (void)std::fprintf(stderr, "usage: monitor_bench <dir> [max_files] [hash_csv]\n");
     return 2;
   }
   std::vector<fs::path> files;

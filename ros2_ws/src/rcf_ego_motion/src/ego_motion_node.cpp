@@ -17,6 +17,8 @@
 #include <memory>
 
 #include <geometry_msgs/msg/twist_with_covariance_stamped.hpp>
+#include <exception>
+
 #include <rclcpp/rclcpp.hpp>
 #include <sensor_msgs/msg/imu.hpp>
 #include <sensor_msgs/msg/joint_state.hpp>
@@ -63,15 +65,15 @@ class EgoMotionNode : public rclcpp::Node {
 
     pub_ = create_publisher<TwistWithCovarianceStamped>("/ego/twist", rclcpp::QoS(50));
     const auto qos = rclcpp::SensorDataQoS().keep_last(50);
-    wheel_sub_ = create_subscription<JointState>("/vehicle/wheel_speeds", qos, [this](JointState::ConstSharedPtr m) {
+    wheel_sub_ = create_subscription<JointState>("/vehicle/wheel_speeds", qos, [this](const JointState::ConstSharedPtr& m) {
       if (m->velocity.size() < 4) return;
       const double v = rcf::ego::rpmToMps(0.5 * (m->velocity[2] + m->velocity[3]), cal_.wheel_radius_m);
       handle({toSec(m->header.stamp) - cal_.wheel_delay_s, rcf::ego::MeasKind::kWheel, v});
     });
-    imu_sub_ = create_subscription<Imu>("/vehicle/imu", qos, [this](Imu::ConstSharedPtr m) {
+    imu_sub_ = create_subscription<Imu>("/vehicle/imu", qos, [this](const Imu::ConstSharedPtr& m) {
       handle({toSec(m->header.stamp), rcf::ego::MeasKind::kImu, cal_.imu_sign * m->angular_velocity.z});
     });
-    steer_sub_ = create_subscription<JointState>("/vehicle/steering", qos, [this](JointState::ConstSharedPtr m) {
+    steer_sub_ = create_subscription<JointState>("/vehicle/steering", qos, [this](const JointState::ConstSharedPtr& m) {
       if (m->position.empty()) return;
       handle({toSec(m->header.stamp), rcf::ego::MeasKind::kBicycle,
               rcf::ego::steeringToCurvature(m->position[0], cal_)});
@@ -144,8 +146,19 @@ class EgoMotionNode : public rclcpp::Node {
 };
 
 int main(int argc, char** argv) {
-  rclcpp::init(argc, argv);
-  rclcpp::spin(std::make_shared<EgoMotionNode>());
-  rclcpp::shutdown();
-  return 0;
+  // no exception may leave main (bugprone-exception-escape): report it and exit with an error code
+  try {
+    rclcpp::init(argc, argv);
+    {
+      auto node = std::make_shared<EgoMotionNode>();
+      rclcpp::spin(node);
+    }
+    rclcpp::shutdown();
+    return 0;
+  } catch (const std::exception& e) {
+    RCLCPP_FATAL(rclcpp::get_logger("ego_motion_node"), "%s", e.what());
+  } catch (...) {
+    RCLCPP_FATAL(rclcpp::get_logger("ego_motion_node"), "unknown exception");
+  }
+  return 1;
 }

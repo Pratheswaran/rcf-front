@@ -119,7 +119,7 @@ class OddCheck {
 
 class ModeStateMachine {
  public:
-  ModeStateMachine(int enter_frames = 2, int exit_frames = 5) : enter_(enter_frames), exit_(exit_frames) {}
+  explicit ModeStateMachine(int enter_frames = 2, int exit_frames = 5) : enter_(enter_frames), exit_(exit_frames) {}
   // unavailable: outside the ODD or ego motion lost (REQ_SYS_016) -> UNAVAILABLE at once
   Mode step(bool camera_lost, bool radar_lost, Mode frame_mode, bool camera_stream_lost = false,
            bool radar_stream_lost = false, bool unavailable = false);

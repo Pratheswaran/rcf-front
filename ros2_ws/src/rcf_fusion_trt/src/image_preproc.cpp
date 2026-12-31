@@ -34,8 +34,10 @@ Coeffs precompute(int in_size, int out_size) {
   const double ss = 1.0 / filterscale;
   for (int xx = 0; xx < out_size; ++xx) {
     const double center = (xx + 0.5) * scale;
+    // NOLINTNEXTLINE(bugprone-incorrect-roundings): Pillow's exact formula (bit-identical golden test)
     int xmin = static_cast<int>(center - support + 0.5);
     if (xmin < 0) xmin = 0;
+    // NOLINTNEXTLINE(bugprone-incorrect-roundings): Pillow's exact formula (bit-identical golden test)
     int xmax = static_cast<int>(center + support + 0.5);
     if (xmax > in_size) xmax = in_size;
     xmax -= xmin;

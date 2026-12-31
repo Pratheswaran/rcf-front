@@ -62,7 +62,7 @@ class Track {
 
 class Tracker {
  public:
-  explicit Tracker(TrackerParams p = {}) : p_(p) {}
+  explicit Tracker(const TrackerParams& p = {}) : p_(p) {}
   const std::vector<Track>& step(double t, const std::vector<Det>& dets);
   const std::vector<Track>& tracks() const { return tracks_; }
 

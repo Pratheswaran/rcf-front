@@ -24,6 +24,8 @@
 // The camera watchdog repeats every camera_timeout_s while the camera is silent; the radar watchdog publishes
 // once when it fires and then marks every frame until a scan arrives. Raise camera_timeout_s for 2 Hz
 // keyframe-only recordings.
+#include <exception>
+
 #include <rclcpp/rclcpp.hpp>
 
 #include <diagnostic_msgs/msg/diagnostic_array.hpp>
@@ -94,24 +96,24 @@ class MonitorNode : public rclcpp::Node {
     degraded_pub_ = create_publisher<std_msgs::msg::Bool>("/safety/degraded", rclcpp::QoS(10));
     diag_pub_ = create_publisher<diagnostic_msgs::msg::DiagnosticArray>("/diagnostics", rclcpp::QoS(10));
     img_sub_ = create_subscription<CompressedImage>(
-        "/camera/front/image/compressed", rclcpp::QoS(10), [this](CompressedImage::ConstSharedPtr m) {
+        "/camera/front/image/compressed", rclcpp::QoS(10), [this](const CompressedImage::ConstSharedPtr& m) {
           images_[toUs(m->header.stamp)] = {m, Clock::now()};
           last_image_ = Clock::now();
           tryProcess(false);
         });
     radar_sub_ = create_subscription<PointCloud2>(
-        "/radar/front/features", rclcpp::QoS(10), [this](PointCloud2::ConstSharedPtr m) {
+        "/radar/front/features", rclcpp::QoS(10), [this](const PointCloud2::ConstSharedPtr& m) {
           radar_[toUs(m->header.stamp)] = static_cast<int>(m->width * m->height);
           tryProcess(false);
         });
     scan_sub_ = create_subscription<PointCloud2>(
-        "/radar/front/points", rclcpp::QoS(10), [this](PointCloud2::ConstSharedPtr) {
+        "/radar/front/points", rclcpp::QoS(10), [this](const PointCloud2::ConstSharedPtr& /*scan*/) {
           last_scan_ = Clock::now();
           radar_stream_lost_ = false;
         });
     twist_sub_ = create_subscription<geometry_msgs::msg::TwistWithCovarianceStamped>(
         "/ego/twist", rclcpp::QoS(50),
-        [this](geometry_msgs::msg::TwistWithCovarianceStamped::ConstSharedPtr m) {
+        [this](const geometry_msgs::msg::TwistWithCovarianceStamped::ConstSharedPtr& m) {
           speed_ = m->twist.twist.linear.x;
           last_twist_ = Clock::now();
           ego_lost_ = false;   // the next frame decides the mode again (recovery hold as from any fallback)
@@ -137,7 +139,7 @@ class MonitorNode : public rclcpp::Node {
                 "processing median %.2f ms / p99 %.2f ms\n",
                 proc_ms_.size(), no_radar_, frozen_, blocked_, watchdog_steps_, radar_watchdog_steps_, per_mode_[0], per_mode_[1], per_mode_[2], per_mode_[3],
                 per_mode_[4], q(0.5), q(0.99));
-    std::fflush(stdout);
+    (void)std::fflush(stdout);
   }
 
  private:
@@ -345,11 +347,19 @@ class MonitorNode : public rclcpp::Node {
 };
 
 int main(int argc, char** argv) {
-  rclcpp::init(argc, argv);
-  {
-    auto node = std::make_shared<MonitorNode>();
-    rclcpp::spin(node);
+  // no exception may leave main (bugprone-exception-escape): report it and exit with an error code
+  try {
+    rclcpp::init(argc, argv);
+    {
+      auto node = std::make_shared<MonitorNode>();
+      rclcpp::spin(node);
+    }
+    rclcpp::shutdown();
+    return 0;
+  } catch (const std::exception& e) {
+    RCLCPP_FATAL(rclcpp::get_logger("safety_monitor"), "%s", e.what());
+  } catch (...) {
+    RCLCPP_FATAL(rclcpp::get_logger("safety_monitor"), "unknown exception");
   }
-  rclcpp::shutdown();
-  return 0;
+  return 1;
 }

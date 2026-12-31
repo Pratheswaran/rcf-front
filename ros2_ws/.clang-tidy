@@ -1,0 +1,21 @@
+# Static analysis profile for the RCF-Front C++ packages (Week 13; run by tools/ci/static_analysis.sh in CI).
+# Bug-finding checks are errors. Left out on purpose: style-only checks (braces, const on locals) and
+# bugprone-easily-swappable-parameters (numeric APIs mirror the Python reference signatures).
+Checks: >
+  -*,
+  bugprone-*,
+  -bugprone-easily-swappable-parameters,
+  cert-*,
+  -cert-err58-cpp,
+  clang-analyzer-*,
+  performance-*,
+  misc-*,
+  -misc-non-private-member-variables-in-classes,
+  -misc-include-cleaner,
+  -misc-use-anonymous-namespace,
+  -misc-const-correctness,
+  -misc-no-recursion,
+  modernize-use-override,
+  modernize-use-nullptr
+WarningsAsErrors: '*'
+HeaderFilterRegex: '.*/ros2_ws/src/rcf_[a-z_]+/(include|src)/.*'

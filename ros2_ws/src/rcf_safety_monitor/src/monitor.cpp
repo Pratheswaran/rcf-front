@@ -26,7 +26,8 @@ std::vector<std::uint32_t> blockSums(const std::uint8_t* rgb, int width, int hei
     const std::uint8_t* row = rgb + static_cast<size_t>(y) * static_cast<size_t>(width) * 3;
     for (int x = 0; x < W; ++x)
       sum[static_cast<size_t>(y / 4) * static_cast<size_t>(w) + static_cast<size_t>(x / 4)] +=
-          static_cast<std::uint32_t>(row[3 * x]) + row[3 * x + 1] + row[3 * x + 2];
+          static_cast<std::uint32_t>(row[3 * static_cast<size_t>(x)]) + row[3 * static_cast<size_t>(x) + 1] +
+          row[3 * static_cast<size_t>(x) + 2];
   }
   return sum;
 }

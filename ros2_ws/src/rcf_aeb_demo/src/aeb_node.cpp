@@ -8,6 +8,8 @@
 // Logic in rcf_aeb_demo/aeb.hpp (C++ port of perception/rcf/aeb). The ego twist used is the newest sample
 // not after the tracks stamp; it is rounded to float32 before use so the published command carries exactly
 // the inputs of the decision (replay check). NOT a production AEB.
+#include <exception>
+
 #include <rclcpp/rclcpp.hpp>
 
 #include <geometry_msgs/msg/twist_with_covariance_stamped.hpp>
@@ -34,17 +36,18 @@ const char* kNames[] = {"OFF", "STANDBY", "FCW", "PARTIAL_BRAKE", "FULL_BRAKE"};
 class AebNode : public rclcpp::Node {
  public:
   AebNode() : Node("aeb_node"), aeb_(loadParams()) {
+    // cppcheck-suppress useInitializationList ; ROS 2 idiom: entities are created after the Node base exists
     pub_ = create_publisher<AebCommand>("/aeb/command", rclcpp::QoS(10));
     twist_sub_ = create_subscription<TwistWithCovarianceStamped>(
-        "/ego/twist", rclcpp::QoS(200), [this](TwistWithCovarianceStamped::ConstSharedPtr m) {
+        "/ego/twist", rclcpp::QoS(200), [this](const TwistWithCovarianceStamped::ConstSharedPtr& m) {
           const double t = toSec(m->header.stamp);
           twists_.push_back({t, m->twist.twist.linear.x, m->twist.twist.angular.z});
           while (twists_.size() > 2 && twists_.front().t < t - 2.0) twists_.pop_front();
         });
     degraded_sub_ = create_subscription<std_msgs::msg::Bool>(
-        "/safety/degraded", rclcpp::QoS(10), [this](std_msgs::msg::Bool::ConstSharedPtr m) { degraded_ = m->data; });
+        "/safety/degraded", rclcpp::QoS(10), [this](const std_msgs::msg::Bool::ConstSharedPtr& m) { degraded_ = m->data; });
     tracks_sub_ = create_subscription<TrackedObjectArray>(
-        "/perception/tracks", rclcpp::QoS(20), [this](TrackedObjectArray::ConstSharedPtr m) { onTracks(*m); });
+        "/perception/tracks", rclcpp::QoS(20), [this](const TrackedObjectArray::ConstSharedPtr& m) { onTracks(*m); });
     RCLCPP_INFO(get_logger(), "aeb_node (demo): FCW %.2f s, partial %.2f s, full %.2f s, path %s, oncoming %s",
                 aeb_.params().ttc_fcw, aeb_.params().ttc_partial, aeb_.params().ttc_full,
                 aeb_.params().curved_path ? "curved" : "straight",
@@ -57,7 +60,7 @@ class AebNode : public rclcpp::Node {
                 "activations FCW %zu, braking %zu\n",
                 frames_, per_state_[0], per_state_[1], per_state_[2], per_state_[3], per_state_[4], fcw_events_,
                 brake_events_);
-    std::fflush(stdout);
+    (void)std::fflush(stdout);
   }
 
  private:
@@ -138,11 +141,19 @@ class AebNode : public rclcpp::Node {
 };
 
 int main(int argc, char** argv) {
-  rclcpp::init(argc, argv);
-  {
-    auto node = std::make_shared<AebNode>();
-    rclcpp::spin(node);
+  // no exception may leave main (bugprone-exception-escape): report it and exit with an error code
+  try {
+    rclcpp::init(argc, argv);
+    {
+      auto node = std::make_shared<AebNode>();
+      rclcpp::spin(node);
+    }
+    rclcpp::shutdown();
+    return 0;
+  } catch (const std::exception& e) {
+    RCLCPP_FATAL(rclcpp::get_logger("aeb_node"), "%s", e.what());
+  } catch (...) {
+    RCLCPP_FATAL(rclcpp::get_logger("aeb_node"), "unknown exception");
   }
-  rclcpp::shutdown();
-  return 0;
+  return 1;
 }
