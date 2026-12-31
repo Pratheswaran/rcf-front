@@ -83,6 +83,9 @@ class AebNode : public rclcpp::Node {
     p.req_fcw = declare_parameter("req_fcw", p.req_fcw);
     p.req_full = declare_parameter("req_full", p.req_full);
     p.req_release_factor = declare_parameter("req_release_factor", p.req_release_factor);
+    p.use_path_uncertainty = declare_parameter("use_path_uncertainty", p.use_path_uncertainty);
+    p.path_curv_unc = declare_parameter("path_curv_unc", p.path_curv_unc);
+    p.decel_prebrake = declare_parameter("decel_prebrake", p.decel_prebrake);
     return p;
   }
 

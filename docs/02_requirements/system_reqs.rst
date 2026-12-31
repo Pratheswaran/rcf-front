@@ -197,3 +197,14 @@ Health monitoring and degraded modes
    With correct object input (object-level SIL, ADR-0019), the demonstration AEB consumer shall bring the ego
    vehicle to a stop at least 1.0 m short of a stopped lead vehicle in its lane for test speeds from 20 to
    70 km/h (the ODD, :need:`REQ_SYS_016`), under the nominal and the degraded brake assumptions of ADR-0020.
+
+.. req:: No false activation on objects beside the ego path (demonstration AEB)
+   :id: REQ_SYS_019
+   :status: draft
+   :verification: test
+   :rationale: FMVSS 127 S5.3 forbids automatic braking of 0.25 g or more in its false-activation tests; nuisance
+               braking can cause rear-end collisions and loss of driver trust (ADR-0022).
+
+   With correct object input (object-level SIL, ADR-0019), the demonstration AEB consumer shall not request a
+   deceleration of 0.25 g or more when the ego vehicle drives at 70 or 80 km/h between two stationary vehicles
+   4.5 m apart (pass-through) or past a slower vehicle in the adjacent lane. A warning is allowed.

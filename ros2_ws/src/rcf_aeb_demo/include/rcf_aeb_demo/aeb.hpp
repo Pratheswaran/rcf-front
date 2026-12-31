@@ -39,6 +39,17 @@ struct AebParams {
   double safety_gap = 1.5;           // m
   double req_fcw = 3.0, req_full = 6.0;   // m/s^2
   double req_release_factor = 0.8;   // de-escalation below threshold x factor
+  // path-uncertainty gate (Week 12, ADR-0022): the required-deceleration rule brakes at full authority only for
+  // an object that stays in path even if the predicted curvature is off by path_curv_unc (1/m); for any other object
+  // it requests at most decel_prebrake, below the FMVSS 127 S5.3 false-activation limit of 0.25 g. nuScenes CAN study
+  // (tools/eval/path_prediction_error.py): p95 lateral error of constant-curvature prediction above 50 km/h is
+  // 0.71 / 1.35 / 2.43 / 3.79 m at 30 / 40 / 50 / 60 m (curvature error ~0.002 1/m), p90 ~0.0015 1/m.
+  // Default 0.0015 (p90): the only value tested that met both FMVSS 127 checks in the CARLA SIL (no contact
+  // 20-80 km/h x 3 brake variants, no braking >= 0.25 g in pass-through); 0.002 collided at 80 km/h with the
+  // weak brake (17.7 km/h). Interim until long-range path prediction from road / lane geometry.
+  bool use_path_uncertainty = true;  // default since ADR-0022
+  double path_curv_unc = 0.0015;     // 1/m
+  double decel_prebrake = 2.0;       // m/s^2 (0.25 g = 2.45 m/s^2)
 };
 
 struct Target {
@@ -62,6 +73,9 @@ struct PathTtc {
 // along the ego path ({inf, 0, 0} if not in path / not closing).
 PathTtc pathTtc(const Target& t, double ego_v, double ego_w, const AebParams& p);
 
+// True if the object stays inside the corridor even with a curvature error of path_curv_unc (ADR-0022).
+bool pathConfirmed(const Target& t, double ego_v, double ego_w, const AebParams& p);
+
 class Aeb {
  public:
   explicit Aeb(AebParams p = {}) : p_(p) {}
@@ -70,10 +84,11 @@ class Aeb {
   const AebParams& params() const { return p_; }
 
  private:
-  State level(double ttc, double req_eff, double offset, double factor) const;
+  State level(double ttc, double req_eff, double req_conf, double offset, double factor) const;
   AebParams p_;
   State state_ = OFF;
   std::optional<double> esc_since_, rel_since_;
+  bool prebrake_ = false;
 };
 
 }  // namespace rcf::aeb

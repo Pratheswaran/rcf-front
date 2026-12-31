@@ -1,6 +1,6 @@
 import math
 
-from rcf.aeb import (FCW, FULL_BRAKE, OFF, PARTIAL_BRAKE, STANDBY, Aeb, AebParams, Target, path_ttc,
+from rcf.aeb import (FCW, FULL_BRAKE, OFF, PARTIAL_BRAKE, STANDBY, Aeb, AebParams, Target, path_confirmed, path_ttc,
                      simulate_approach)
 
 
@@ -112,3 +112,38 @@ def test_required_decel_staging_avoids_stopped_car_at_80kph():
     _, gap_req = simulate_approach(v0=22.2, gap0=150.0, params=AebParams(use_required_decel=True))
     assert gap_ttc <= 0.0          # fixed-TTC staging collides even with instant 9 m/s^2 braking (toy model)
     assert gap_req >= 1.5
+
+
+def _curve_parked_car():
+    """CARLA pass-through finding: 80 km/h on a right-hand curve, parked car 1.8 m from the predicted path at 50 m."""
+    w, v, x = -0.161, 22.2, 50.0
+    return w, v, Target(7, x, -1.8 + 0.5 * (w / v) * x * x, 0.0, 0.0, 4.5, 1.9, 0.99)
+
+
+def test_path_uncertainty_gate_on_by_default():
+    assert AebParams().use_path_uncertainty is True and AebParams().decel_prebrake < 0.25 * 9.81
+
+
+def test_offset_object_at_long_range_is_in_path_but_not_confirmed():
+    w, v, tg = _curve_parked_car()
+    assert path_ttc(tg, v, w, AebParams())[2] >= AebParams().req_full     # ADR-0021 would brake at full authority
+    assert not path_confirmed(tg, v, w, AebParams())
+    centred = Target(8, 40.0, 0.5 * (w / v) * 40.0 ** 2, 0.0, 0.0, 4.5, 1.9, 0.99)
+    assert path_confirmed(centred, v, w, AebParams())                       # centred at 40 m: confirmed
+
+
+def test_unconfirmed_object_gets_prebrake_below_0_25g_not_full_braking():
+    w, v, tg = _curve_parked_car()
+    for params, want_state, max_decel in ((AebParams(), FCW, 2.0),
+                                          (AebParams(use_path_uncertainty=False), FULL_BRAKE, 9.0)):
+        aeb = Aeb(params)
+        cmds = [aeb.step(0.05 * i, v, w, [tg]) for i in range(20)]
+        assert max(c.state for c in cmds) == want_state
+        assert max(c.requested_decel for c in cmds) == max_decel
+
+
+def test_gate_off_reproduces_adr_0021():
+    for v0, gap0 in ((13.9, 50.0), (22.2, 150.0)):
+        a = simulate_approach(v0=v0, gap0=gap0, params=AebParams(use_path_uncertainty=False))
+        b = simulate_approach(v0=v0, gap0=gap0, params=AebParams(use_path_uncertainty=False, path_curv_unc=1.0))
+        assert a == b

@@ -123,7 +123,8 @@ TEST(Aeb, RequiredDecelStagingMatchesPython) {
   AebParams ttc_only;
   ttc_only.use_required_decel = false;
   EXPECT_LE(simulate(22.2, 150.0, false, 0.08, ttc_only).min_gap, 0.0);
-  AebParams on;   // the default
+  AebParams on;   // ADR-0021 staging without the ADR-0022 path-uncertainty gate
+  on.use_path_uncertainty = false;
   const Sim s = simulate(22.2, 150.0, false, 0.08, on);
   const auto c = changes(s);
   // Python reference (simulate_approach(22.2, 150.0, params=AebParams(use_required_decel=True))):
@@ -144,4 +145,42 @@ TEST(Aeb, RequiredDecelEffectiveFormula) {
   EXPECT_NEAR(r.ttc, 1.5, 1e-9);
   EXPECT_NEAR(r.required_decel, 400.0 / 60.0, 1e-9);
   EXPECT_NEAR(r.required_decel_eff, 400.0 / (2.0 * (30.0 - 1.5 - 20.0 * 0.5)), 1e-9);
+}
+
+TEST(Aeb, PathUncertaintyGateMatchesPython) {
+  // ADR-0022 default: pre-braking at 2 m/s^2 while the centred car is not yet confirmed (x > 51 m), then full
+  // Python reference (simulate_approach(22.2, 150.0)): STANDBY 0.00, FCW 2.72, FULL 4.96, OFF 7.28, min gap 15.4688 m
+  const Sim s = simulate(22.2, 150.0);
+  const auto c = changes(s);
+  ASSERT_EQ(c.size(), 4u);
+  const State want[] = {STANDBY, FCW, FULL_BRAKE, OFF};
+  const double t_want[] = {0.0, 2.72, 4.96, 7.28};
+  for (std::size_t i = 0; i < 4; ++i) {
+    EXPECT_EQ(c[i].second, want[i]);
+    EXPECT_NEAR(c[i].first, t_want[i], 1e-9);
+  }
+  EXPECT_NEAR(s.min_gap, 15.4688, 0.005);
+}
+
+TEST(Aeb, UnconfirmedObjectGetsPrebrakeNotFullBraking) {
+  // CARLA pass-through finding: 80 km/h on a right-hand curve, parked car 1.8 m from the predicted path at 50 m
+  const double w = -0.161, v = 22.2, x = 50.0;
+  const Target tg{7, x, -1.8 + 0.5 * (w / v) * x * x, 0.0, 0.0, 4.5, 1.9, 0.99};
+  EXPECT_GE(pathTtc(tg, v, w, AebParams{}).required_decel_eff, AebParams{}.req_full);
+  EXPECT_FALSE(pathConfirmed(tg, v, w, AebParams{}));
+  AebParams off;
+  off.use_path_uncertainty = false;
+  for (const auto& [p, want_state, want_decel] :
+       {std::tuple{AebParams{}, FCW, 2.0}, std::tuple{off, FULL_BRAKE, 9.0}}) {
+    Aeb aeb(p);
+    State max_state = OFF;
+    double max_decel = 0.0;
+    for (int i = 0; i < 20; ++i) {
+      const Command c = aeb.step(0.05 * i, v, w, {tg});
+      max_state = std::max(max_state, c.state);
+      max_decel = std::max(max_decel, c.requested_decel);
+    }
+    EXPECT_EQ(max_state, want_state);
+    EXPECT_DOUBLE_EQ(max_decel, want_decel);
+  }
 }

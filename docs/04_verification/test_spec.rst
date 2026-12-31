@@ -186,4 +186,20 @@ Test Specification
    every run in 20-70 km/h stops at least 1.0 m short. Result with the TTC-only staging: collisions from
    50 km/h in every variant (nominal 6.2 km/h impact at 50, 35.2 km/h at 70). With TTC + required-deceleration
    staging (ADR-0021): 21 of 21 runs stopped, smallest gap 3.22 m (also at 80 km/h, outside the ODD).
+   With the path-uncertainty gate (ADR-0022, default): 21 of 21 stopped, smallest gap 3.38 m in 20-70 km/h;
+   at 80 km/h 1.31-2.02 m (an earlier identical run: 0.38 m with the weak brake).
    Limits: object level (perception not involved), one run per cell, simulated brake model.
+
+.. test:: False activation, pass-through and adjacent-lane scenarios in CARLA
+   :id: TEST_SYS_019
+   :status: passed (object level; one run per scenario and speed)
+   :verifies: REQ_SYS_019
+
+   CARLA Town04 (curved road, radius about 140-200 m at the test site), ego at 70 and 80 km/h; pass-through:
+   two parked cars at +-3.05 m lateral (4.5 m between their closest wheels); adjacent slow: a car at 30 km/h in
+   the next lane. Ground-truth objects -> tracker_node -> aeb_node -> brake model (ADR-0020); the "driver" releases
+   the accelerator 0.5 s after FCW; the test ends when the ego stops or passes the objects
+   (``tools/carla/run_false_activation.sh``). Pass if no collision and the peak modelled deceleration stays
+   below 0.25 g. Result with ADR-0021: pass-through 80 km/h full braking (FAIL). With ADR-0022: 4 of 4 PASS,
+   peak 1.8 m/s2 (pre-braking, pass-through 80 km/h), adjacent-lane runs without any reaction.
+   Limits: object level, one road, curved rather than the straight FMVSS track (harder), one run per cell.

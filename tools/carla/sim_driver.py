@@ -162,7 +162,11 @@ def main():
     ap.add_argument("--autopilot", action="store_true", help="use CARLA's traffic-manager autopilot instead")
     ap.add_argument("--traffic", type=int, default=0, help="vehicles in the neighbouring same-direction lanes")
     ap.add_argument("--traffic-speed", type=float, default=10.0, help="traffic target speed (m/s)")
-    ap.add_argument("--scenario", choices=("drive", "stopped_lead", "brake_map"), default="drive")
+    ap.add_argument("--scenario", choices=("drive", "stopped_lead", "brake_map", "pass_through", "adjacent_slow"),
+                    default="drive")
+    ap.add_argument("--fa-offset", type=float, default=3.05,
+                    help="pass_through: lateral offset of each parked car from the lane centre (m)")
+    ap.add_argument("--adjacent-speed", type=float, default=8.33, help="adjacent_slow: speed of the other car (m/s)")
     ap.add_argument("--lead-distance", type=float, default=150.0, help="stopped_lead: lane distance ahead (m)")
     ap.add_argument("--lead-vehicle", default="vehicle.tesla.model3")
     ap.add_argument("--objects-from-gt", action="store_true", help="publish ground truth as /perception/objects")
@@ -238,6 +242,45 @@ def main():
             lead = world.spawn_actor(lbp, ltf)
             lead.apply_control(carla.VehicleControl(hand_brake=True, brake=1.0))
             actors.append(lead)
+
+        fa_objects = []                # false-activation scenarios (FMVSS 127 S9 style): objects outside the path
+        if a.scenario in ("pass_through", "adjacent_slow"):
+            wp0 = cmap.get_waypoint(spawns[idx].location, project_to_road=True, lane_type=carla.LaneType.Driving)
+            wpa = wp0.next(a.lead_distance)[0]
+            if a.scenario == "pass_through":
+                btf = wpa.transform
+                rv = btf.get_right_vector()
+                for side in (-1.0, 1.0):
+                    tf = carla.Transform(carla.Location(x=btf.location.x + side * a.fa_offset * rv.x,
+                                                        y=btf.location.y + side * a.fa_offset * rv.y,
+                                                        z=btf.location.z + 0.3), btf.rotation)
+                    fbp = bl.find(a.lead_vehicle)
+                    set_attrs(fbp, role_name="lead")
+                    act = world.try_spawn_actor(fbp, tf)
+                    if act is not None:
+                        act.apply_control(carla.VehicleControl(hand_brake=True, brake=1.0))
+                        fa_objects.append(act)
+                rep["pass_through"] = {"spawned": len(fa_objects), "lateral_offset_m": a.fa_offset}
+            else:
+                lanes = [ln for ln in (wpa.get_left_lane(), wpa.get_right_lane())
+                         if ln is not None and ln.lane_type == carla.LaneType.Driving and ln.lane_id * wpa.lane_id > 0]
+                if lanes:
+                    tf = lanes[0].transform
+                    tf.location.z += 0.3
+                    fbp = bl.find(a.lead_vehicle)
+                    set_attrs(fbp, role_name="traffic")
+                    act = world.try_spawn_actor(fbp, tf)
+                    if act is not None:
+                        act.set_autopilot(True, tm.get_port())
+                        tm.auto_lane_change(act, False)
+                        try:
+                            tm.set_desired_speed(act, a.adjacent_speed * 3.6)
+                        except AttributeError:
+                            pass
+                        fa_objects.append(act)
+                rep["adjacent_slow"] = {"spawned": len(fa_objects), "speed_mps": a.adjacent_speed,
+                                        "lanes_available": len(lanes)}
+            actors += fa_objects
 
         for _ in range(40):            # let the cars drop onto the road and the suspension settle (2 s)
             world.tick()
@@ -343,11 +386,12 @@ def main():
                           "types": sorted({t.type_id for t in traffic}),
                           "half_length_m_median": round(float(np.median([t.bounding_box.extent.x for t in traffic])), 2)
                           if traffic else None}
-        others = traffic + ([lead] if lead is not None else [])
+        others = traffic + ([lead] if lead is not None else []) + fa_objects
 
         steer_rate = math.radians(STEER_RATE_SW_DEG_S / STEERING_RATIO) * a.dt / max_steer
         ctl = {"steer": 0.0, "integ": 0.0}
         bmodel = {"a": 0.0, "v": None}
+        fa_state = {"fcw_ticks": 0}
         PEDALS = (0.2, 0.4, 0.6, 0.8, 1.0)
         bm = {"phase": "cruise", "i": 0, "pedal": PEDALS[0], "steady": 0.0, "vmax": 0.0, "hold": 0.0,
               "cycle": None, "cycles": []}
@@ -388,6 +432,12 @@ def main():
                                                        hand_brake=v_new == 0.0))
                 ego.set_target_velocity(carla.Vector3D(x=fv.x * v_new, y=fv.y * v_new, z=fv.z * v_new))
                 return bmodel["a"] / a.brake_max
+            if a.scenario in ("pass_through", "adjacent_slow"):
+                if act_brake.state >= 2:
+                    fa_state["fcw_ticks"] += 1
+                if fa_state["fcw_ticks"] * a.dt >= 0.5:   # FMVSS 127 S9: accelerator released within 500 ms of an FCW
+                    ego.apply_control(carla.VehicleControl(throttle=0.0, brake=0.0, steer=float(ctl["steer"])))
+                    return 0.0
             err = a.speed - v_fwd
             if abs(err) < 2.0:      # conditional integration: no wind-up while accelerating (overshoot fix)
                 ctl["integ"] = max(-20.0, min(20.0, ctl["integ"] + err * a.dt))
@@ -485,6 +535,7 @@ def main():
             pub_t.publish(tw)
 
             gap = None
+            obj_x_min = None
             if others:
                 pa = PoseArray()
                 pa.header.stamp, pa.header.frame_id = st, "base_link"
@@ -503,6 +554,7 @@ def main():
                     if act is lead:
                         gap = float(q[0] - e.x - front_bumper)
                 pub_gt.publish(pa)
+                obj_x_min = float(min(o[0][0] for o in objs))
                 if pub_obj is not None and i % 2 == 0:            # 10 Hz, like the camera
                     arr = DetectedObjectArray()
                     arr.header.stamp, arr.header.frame_id = st, "base_link"
@@ -526,6 +578,10 @@ def main():
             else:
                 timeline_cmd_delay = None
             timeline.append({"t": round(t, 3), "v": round(v_fwd, 3), "gap": None if gap is None else round(gap, 3),
+                             "obj_x_min": None if obj_x_min is None else round(obj_x_min, 2),
+                             "objs_xy": [[round(float(o[0][0]), 2), round(float(o[0][1]), 2)] for o in objs]
+                             if (others and a.scenario in ("pass_through", "adjacent_slow")) else None,
+                             "yaw_rate": round(float(w[2]), 4),
                              "state": act_brake.state, "a_req": round(act_brake.a_req, 2),
                              "a_meas": round(a_meas, 2), "a_model": round(bmodel["a"], 2),
                              "v_model": None if bmodel["v"] is None else round(bmodel["v"], 3),
@@ -546,6 +602,11 @@ def main():
                     if t - stopped_since > 2.0:
                         break
                 if collisions and t - (collisions[0][0]) > 2.0:
+                    break
+            if a.scenario in ("pass_through", "adjacent_slow"):     # end once every object is 10 m behind
+                if obj_x_min is not None and obj_x_min < -10.0:
+                    break
+                if collisions and t - collisions[0][0] > 2.0:
                     break
         wall = time.time() - t0
         for _ in range(10):
@@ -572,6 +633,8 @@ def main():
                 "offset_abs_max_s": round(max(abs(o) for o in offs), 6) if offs else None}})
         if a.scenario == "stopped_lead":
             rep["stopped_lead"] = summarize_stopped_lead(timeline, collisions, snaps[0], a)
+        if a.scenario in ("pass_through", "adjacent_slow"):
+            rep["false_activation"] = summarize_false_activation(timeline, collisions, a)
         if a.scenario == "brake_map":
             rows = []
             for c in bm["cycles"]:
@@ -630,6 +693,33 @@ def main():
         "    steering_offset_rad: 0.0\n    wheel_delay_s: 0.0\n    imu_sign: 1.0\n")
     print(json.dumps({k: v for k, v in rep.items() if k != "geometry"}, indent=2), flush=True)
     print(f"saved {out} and {a.params_out}")
+
+
+def summarize_false_activation(tl, collisions, a):
+    """FMVSS 127 S5.3 style: no automatic braking with peak additional deceleration of 0.25 g or more."""
+    states = [r["state"] for r in tl]
+    r30 = next((r for r in tl if r.get("obj_x_min") is not None and r["obj_x_min"] < 30.0), None)
+    peak_model = max((r["a_model"] for r in tl), default=0.0)
+    res = {"scenario": a.scenario, "target_speed_kph": round(a.speed * 3.6, 1),
+           "test_speed_kph_at_30m": None if r30 is None else round(r30["v"] * 3.6, 2),
+           "objects_passed": any(r.get("obj_x_min") is not None and r["obj_x_min"] <= -9.99 for r in tl),
+           "ended_stopped": tl[-1]["v"] < 0.3,
+           "max_aeb_state": STATE_NAMES.get(max(states)), "fcw": max(states) >= 2, "braking": max(states) >= 3,
+           "peak_requested_decel_mps2": max(r["a_req"] for r in tl),
+           "peak_model_decel_mps2": round(peak_model, 2), "collision": bool(collisions)}
+    # FMVSS 127 S9.3.3: the test ends when the vehicle stops or passes the devices; FCW is allowed, braking is not
+    res["pass_s5_3_style"] = ((not res["collision"]) and peak_model < 0.25 * G
+                              and (res["objects_passed"] or res["ended_stopped"]))
+    f = next((r for r in tl if r["state"] >= 2), None)
+    if f is not None:
+        k = f["yaw_rate"] / max(f["v"], 1.0)
+        res["at_first_fcw"] = {"t_s": round(f["t"] - tl[0]["t"], 2), "objs_xy": f.get("objs_xy"),
+                               "yaw_rate_rad_s": f["yaw_rate"], "path_curvature_1pm": round(k, 5),
+                               "path_lateral_at_objs_m": [round(o[1] - 0.5 * k * o[0] ** 2, 2)
+                                                          for o in (f.get("objs_xy") or [])]}
+        res["first_fcw"] = {"obj_x_min_m": f.get("obj_x_min"), "speed_kph": round(f["v"] * 3.6, 1),
+                            "ttc_s": None if f["ttc"] == float("inf") else round(f["ttc"], 2)}
+    return res
 
 
 def summarize_stopped_lead(tl, collisions, t_start, a):

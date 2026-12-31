@@ -16,7 +16,7 @@ trap 'docker stop carla >/dev/null 2>&1 || true' EXIT
 docker run --rm --net=host --ipc=host --user "$(id -u):$(id -g)" -e HOME=/tmp \
   -e PYTHONPATH=/workspace/perception -v "$PWD":/workspace -w /workspace \
   -e FRONT="$FRONT" -e OUT="$OUT" -e REQ="$REQ" -e SPEEDS="${SPEEDS:-20 30 40 50 60 70 80}" -e VARIANTS="${VARIANTS:-nominal slow weak}" \
-  rcf-front-dev:latest bash -c '
+  -e UNC="${UNC:-0.0015}" rcf-front-dev:latest bash -c '
   source /opt/ros/humble/setup.bash; source ros2_ws/install/setup.bash
   L=outputs/carla; S=$OUT
   for VAR in $VARIANTS; do
@@ -31,7 +31,7 @@ docker run --rm --net=host --ipc=host --user "$(id -u):$(id -g)" -e HOME=/tmp \
       ros2_ws/install/rcf_tracker/lib/rcf_tracker/tracker_node --ros-args -p ego_front_x:=$FRONT > $S/${TAG}_tracker.log 2>&1 &
       P2=$!
       ros2_ws/install/rcf_aeb_demo/lib/rcf_aeb_demo/aeb_node --ros-args -p ego_front_x:=$FRONT \
-        -p use_required_decel:=$REQ > $S/${TAG}_aeb.log 2>&1 &
+        -p use_required_decel:=$REQ -p path_curv_unc:=$UNC > $S/${TAG}_aeb.log 2>&1 &
       P3=$!
       sleep 3
       python tools/carla/sim_driver.py --scenario stopped_lead --objects-from-gt --no-sensors --realtime \

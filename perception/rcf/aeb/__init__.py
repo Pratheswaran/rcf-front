@@ -66,6 +66,17 @@ class AebParams:
     req_fcw: float = 3.0             # m/s^2
     req_full: float = 6.0            # m/s^2 (headroom to 8-9.5 m/s^2 achievable)
     req_release_factor: float = 0.8  # de-escalation below threshold x factor
+    # path-uncertainty gate (Week 12, ADR-0022): the required-deceleration rule brakes at full authority only for
+    # an object that stays in path even if the predicted curvature is off by path_curv_unc (1/m); for any other object
+    # it requests at most decel_prebrake, below the FMVSS 127 S5.3 false-activation limit of 0.25 g. nuScenes CAN study
+    # (tools/eval/path_prediction_error.py): p95 lateral error of constant-curvature prediction above 50 km/h is
+    # 0.71 / 1.35 / 2.43 / 3.79 m at 30 / 40 / 50 / 60 m (curvature error ~0.002 1/m), p90 ~0.0015 1/m.
+    # Default 0.0015 (p90): the only value tested that met both FMVSS 127 checks in the CARLA SIL (no contact
+    # 20-80 km/h x 3 brake variants, no braking >= 0.25 g in pass-through); 0.002 collided at 80 km/h with the
+    # weak brake (17.7 km/h). Interim until long-range path prediction from road / lane geometry.
+    use_path_uncertainty: bool = True   # default since ADR-0022
+    path_curv_unc: float = 0.0015    # 1/m
+    decel_prebrake: float = 2.0      # m/s^2 (0.25 g = 2.45 m/s^2)
 
 
 @dataclass
@@ -122,17 +133,26 @@ def path_ttc(t: Target, ego_v: float, ego_w: float, p: AebParams):
             _required_decel_eff(gap, rel_vx, p))
 
 
+def path_confirmed(t: Target, ego_v: float, ego_w: float, p: AebParams) -> bool:
+    """True if the object stays inside the corridor even with a curvature error of path_curv_unc (ADR-0022)."""
+    kappa = ego_w / ego_v if p.curved_path and ego_v > p.min_speed_for_curvature else 0.0
+    lateral = t.y - 0.5 * kappa * t.x * t.x
+    return abs(lateral) + 0.5 * p.path_curv_unc * t.x * t.x <= p.corridor_half_width + 0.5 * t.width
+
+
 class Aeb:
     def __init__(self, params: Optional[AebParams] = None):
         self.p = params or AebParams()
         self.state = OFF
         self.esc_since: Optional[float] = None   # time the current escalation request started
         self.rel_since: Optional[float] = None   # time the current release request started
+        self.prebrake = False                    # ADR-0022 pre-braking active
 
-    def _level(self, ttc: float, req_eff: float, offset: float, factor: float) -> int:
+    def _level(self, ttc: float, req_eff: float, req_conf: float, offset: float, factor: float) -> int:
         p = self.p
         r = req_eff if p.use_required_decel else 0.0
-        if ttc <= p.ttc_full + offset or r >= p.req_full * factor:
+        rc = req_conf if p.use_required_decel else 0.0
+        if ttc <= p.ttc_full + offset or rc >= p.req_full * factor:
             return FULL_BRAKE
         if ttc <= p.ttc_partial + offset:
             return PARTIAL_BRAKE
@@ -142,12 +162,14 @@ class Aeb:
 
     def step(self, t: float, ego_v: float, ego_w: float, targets: List[Target], degraded: bool = False) -> Command:
         p = self.p
-        best_id, best_ttc, best_req, max_eff = 0, math.inf, 0.0, 0.0
+        best_id, best_ttc, best_req, max_eff, max_conf = 0, math.inf, 0.0, 0.0, 0.0
         for tg in targets:
             if tg.existence < p.min_existence:
                 continue
             ttc, req, eff = path_ttc(tg, ego_v, ego_w, p)
             max_eff = max(max_eff, eff)
+            if not p.use_path_uncertainty or path_confirmed(tg, ego_v, ego_w, p):
+                max_conf = max(max_conf, eff)
             if ttc < best_ttc:
                 best_id, best_ttc, best_req = tg.track_id, ttc, req
         braking = self.state in (PARTIAL_BRAKE, FULL_BRAKE)
@@ -159,8 +181,8 @@ class Aeb:
         else:
             if self.state == OFF:
                 self.state = STANDBY
-            up = self._level(best_ttc, max_eff, 0.0, 1.0)
-            hold = self._level(best_ttc, max_eff, p.hysteresis_s, p.req_release_factor)
+            up = self._level(best_ttc, max_eff, max_conf, 0.0, 1.0)
+            hold = self._level(best_ttc, max_eff, max_conf, p.hysteresis_s, p.req_release_factor)
             if degraded:
                 up, hold = min(up, FCW), min(hold, FCW)
             if up > self.state:
@@ -179,7 +201,10 @@ class Aeb:
                         self.state, self.rel_since = (hold if self.state != FULL_BRAKE else STANDBY), None
                 else:
                     self.rel_since = None
-        decel = {PARTIAL_BRAKE: p.decel_partial, FULL_BRAKE: p.decel_full}.get(self.state, 0.0)
+        self.prebrake = (self.state == FCW and p.use_required_decel and p.use_path_uncertainty and not degraded
+                         and max_eff >= p.req_full * (p.req_release_factor if self.prebrake else 1.0))
+        decel = {PARTIAL_BRAKE: p.decel_partial, FULL_BRAKE: p.decel_full}.get(
+            self.state, p.decel_prebrake if self.prebrake else 0.0)
         return Command(self.state, best_id, best_ttc, best_req, decel)
 
 
