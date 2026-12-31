@@ -14,6 +14,7 @@ RCF-Front Engineering Documentation
 
    01_safety/hara
    01_safety/sotif_analysis
+   01_safety/safety_case
    01_safety/sotif_triggering_conditions
 
 .. toctree::

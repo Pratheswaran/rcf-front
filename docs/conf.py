@@ -1,7 +1,8 @@
 project = "RCF-Front"
 author = "Pratheswaran"
 copyright = "2026, Pratheswaran"
-extensions = ["sphinx_needs", "myst_parser"]
+extensions = ["sphinx_needs", "myst_parser", "sphinx.ext.graphviz"]
+graphviz_output_format = "svg"
 html_theme = "furo"
 html_title = "RCF-Front Engineering Docs"
 exclude_patterns = ["_build", "**/.gitkeep"]

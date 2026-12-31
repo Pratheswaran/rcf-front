@@ -26,11 +26,15 @@ jobs:
           cache: pip
           cache-dependency-path: docs/requirements.txt
       - name: Install docs tools
-        run: pip install -r docs/requirements.txt
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q graphviz
+          pip install -r docs/requirements.txt
       - name: Build docs (strict, from scratch)
         run: sphinx-build -E -W --keep-going -b html docs docs/_build/html
       - name: Traceability gate (every requirement has an ASIL, a safety goal and a test)
         run: python tools/docs/check_traceability.py docs/_build/html/needs.json
+      - name: GSN safety case up to date with the needs
+        run: python tools/docs/gsn_from_needs.py docs/_build/html/needs.json --check
       - uses: actions/upload-pages-artifact@v3
         with:
           path: docs/_build/html
