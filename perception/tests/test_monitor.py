@@ -110,3 +110,16 @@ def test_temporal_blockage_detects_covered_lens_and_holds_at_standstill():
     assert stuck_share(s, s, Thresholds()) == 1.0         # identical textured frames: every tile stuck
     white = block_sums(np.full((3, 448, 800), 255, np.uint8))
     assert stuck_share(white, white, Thresholds()) == 0.0  # clipped white cannot show change: not counted
+
+
+def test_odd_speed_limit_with_hysteresis_and_unavailable_mode():
+    from rcf.monitor import OddCheck
+    odd = OddCheck(Thresholds())
+    seq = [10.0, 19.4, 19.5, 19.0, 18.9, 18.8, 19.5]          # 70 km/h = 19.44 m/s, released below 18.89
+    assert [odd.update(v) for v in seq] == [False, False, True, True, True, False, True]
+    ok = {"mode": NOMINAL, "camera_lost": False, "radar_lost": False}
+    sm = ModeStateMachine(enter_frames=2, exit_frames=3)
+    assert sm.step(ok) == NOMINAL
+    assert sm.step(ok, unavailable=True) == UNAVAILABLE        # at once, no debounce
+    assert sm.step(ok, unavailable=True) == UNAVAILABLE
+    assert [sm.step(ok) for _ in range(3)] == [UNAVAILABLE, UNAVAILABLE, NOMINAL]   # recovery after 3 healthy frames

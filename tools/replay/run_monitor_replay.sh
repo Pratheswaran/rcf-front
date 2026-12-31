@@ -13,7 +13,14 @@ export ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-42}
 source /opt/ros/humble/setup.bash
 source ros2_ws/install/setup.bash
 
-ros2_ws/install/rcf_ego_motion/lib/rcf_ego_motion/ego_motion_node &
+# EGO_FAKE=overspeed|loss: a scripted /ego/twist instead of ego_motion_node (REQ_SYS_016 checks, fake_twist.py)
+if [ -n "${EGO_FAKE:-}" ]; then
+  FAULT=${FAULT:-outputs/replay/ego_${EGO_FAKE}.fault.json}
+  python tools/replay/fake_twist.py --bag "$BAG" --profile "$EGO_FAKE" --fault-out "$FAULT" --write-only
+  python tools/replay/fake_twist.py --bag "$BAG" --profile "$EGO_FAKE" &
+else
+  ros2_ws/install/rcf_ego_motion/lib/rcf_ego_motion/ego_motion_node &
+fi
 EGO=$!
 ros2_ws/install/rcf_radar_preproc/lib/rcf_radar_preproc/radar_preproc_node --ros-args -p reference:=camera &
 RADAR=$!

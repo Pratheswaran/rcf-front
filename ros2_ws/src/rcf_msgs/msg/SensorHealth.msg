@@ -36,4 +36,6 @@ bool camera_frozen                 # image did not change against the previous f
 float64 cam_change                 # mean |change| of block grey vs previous frame [grey levels]; inf if none
 float64 cam_stuck_share            # share of tiles unchanged over cam_stuck_lag_s; NaN if not judged (standstill)
 float64 ego_speed                  # m/s from /ego/twist used by the blockage check (NaN in watchdog messages)
+bool ego_motion_lost               # REQ_SYS_016: no /ego/twist for ego_timeout_s -> UNAVAILABLE
+bool over_speed                    # REQ_SYS_016: ego speed above the ODD limit (70 km/h) -> UNAVAILABLE
 float32 processing_ms

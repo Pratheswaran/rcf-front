@@ -43,6 +43,9 @@ struct Thresholds {            // defaults = provisional values; the node loads 
   double cam_stuck_min_speed = 2.0; // m/s; at or below, the blockage check holds its state
   double cam_info_dark = 10.0;      // tiles with mean grey outside [dark, bright] cannot show change
   double cam_info_bright = 245.0;
+  double odd_max_speed = 70.0 / 3.6;        // m/s; above: function unavailable (REQ_SYS_016)
+  double odd_speed_hysteresis = 2.0 / 3.6;  // m/s below the limit before it is released
+  double ego_timeout_s = 0.2;               // s without ego twist: function unavailable (node watchdog)
 };
 
 struct CameraHealth {
@@ -99,11 +102,27 @@ class FrameChange {
   std::vector<std::uint32_t> prev_;
 };
 
+// Ego speed above the ODD limit with hysteresis (REQ_SYS_016; same as rcf.monitor.OddCheck).
+class OddCheck {
+ public:
+  explicit OddCheck(const Thresholds& t = Thresholds{}) : t_(t) {}
+  bool update(double speed) {
+    over_ = speed > (over_ ? t_.odd_max_speed - t_.odd_speed_hysteresis : t_.odd_max_speed);
+    return over_;
+  }
+  bool over() const { return over_; }
+
+ private:
+  Thresholds t_;
+  bool over_ = false;
+};
+
 class ModeStateMachine {
  public:
   ModeStateMachine(int enter_frames = 2, int exit_frames = 5) : enter_(enter_frames), exit_(exit_frames) {}
+  // unavailable: outside the ODD or ego motion lost (REQ_SYS_016) -> UNAVAILABLE at once
   Mode step(bool camera_lost, bool radar_lost, Mode frame_mode, bool camera_stream_lost = false,
-           bool radar_stream_lost = false);
+           bool radar_stream_lost = false, bool unavailable = false);
   Mode mode() const { return mode_; }
 
  private:

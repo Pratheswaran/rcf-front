@@ -42,6 +42,10 @@ tools/eval/stream_timing_study.py on nuScenes):
                    drives (2 Hz) never reached 10 % stuck tiles at change < 0.5 (max 7.1 %); a 50 % blockage
                    with sensor noise never fell below 15.2 % (nuScenes-mini, 12 Hz). All integer sums,
                    bit-identical in C++
+    ODD / inputs   (Week 13, REQ_SYS_016, ASIL C from the HARA): ``OddCheck`` flags ego speed above
+                   `odd_max_speed` (70 km/h, released `odd_speed_hysteresis` below), and a node-level watchdog
+                   flags no ego twist for `ego_timeout_s`; either one makes the state machine report
+                   UNAVAILABLE at once (recovery after `exit_frames` healthy frames, as from any fallback)
 """
 from __future__ import annotations
 
@@ -74,6 +78,9 @@ class Thresholds:
     cam_stuck_min_speed: float = 2.0    # m/s; at or below, the blockage check holds its state
     cam_info_dark: float = 10.0         # tiles with mean grey outside [dark, bright] cannot show change
     cam_info_bright: float = 245.0
+    odd_max_speed: float = 70.0 / 3.6      # m/s; above: function unavailable (REQ_SYS_016)
+    odd_speed_hysteresis: float = 2.0 / 3.6  # m/s below the limit before it is released
+    ego_timeout_s: float = 0.2             # s without ego twist: function unavailable (node watchdog)
 
 
 THRESHOLDS_FILE = Path(__file__).with_name("thresholds.json")   # written by tools/eval/calibrate_monitor.py
@@ -233,7 +240,9 @@ class ModeStateMachine:
     _healthy: int = 0
     history: list = field(default_factory=list)
 
-    def step(self, frame: dict, camera_stream_lost: bool = False, radar_stream_lost: bool = False) -> str:
+    def step(self, frame: dict, camera_stream_lost: bool = False, radar_stream_lost: bool = False,
+             unavailable: bool = False) -> str:
+        """unavailable: outside the ODD or ego motion lost (REQ_SYS_016) -> UNAVAILABLE at once."""
         cam_lost = frame["camera_lost"] or camera_stream_lost
         rad_lost = frame["radar_lost"] or radar_stream_lost
         self._lost_cam = (max(self._lost_cam + 1, self.enter_frames) if camera_stream_lost
@@ -241,7 +250,7 @@ class ModeStateMachine:
         self._lost_rad = (max(self._lost_rad + 1, self.enter_frames) if radar_stream_lost
                           else self._lost_rad + 1 if rad_lost else 0)
         cam_out, rad_out = self._lost_cam >= self.enter_frames, self._lost_rad >= self.enter_frames
-        if cam_out and rad_out:
+        if unavailable or (cam_out and rad_out):
             target = UNAVAILABLE
         elif cam_out:
             target = FALLBACK_RADAR
@@ -258,6 +267,19 @@ class ModeStateMachine:
         self.mode = target
         self.history.append(target)
         return target
+
+
+class OddCheck:
+    """Ego speed above the ODD limit, with hysteresis (REQ_SYS_016). update(speed) -> over_speed flag."""
+
+    def __init__(self, thr: Thresholds = None):
+        self.thr = thr or DEFAULT_THRESHOLDS
+        self.over = False
+
+    def update(self, speed: float) -> bool:
+        t = self.thr
+        self.over = speed > (t.odd_max_speed - t.odd_speed_hysteresis if self.over else t.odd_max_speed)
+        return self.over
 
 
 def model_for_mode(mode: str):

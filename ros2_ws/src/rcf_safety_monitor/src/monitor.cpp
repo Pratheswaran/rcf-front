@@ -171,7 +171,7 @@ Assessment assess(const std::uint8_t* rgb, int width, int height, int radar_poin
 }
 
 Mode ModeStateMachine::step(bool camera_lost, bool radar_lost, Mode frame_mode, bool camera_stream_lost,
-                            bool radar_stream_lost) {
+                            bool radar_stream_lost, bool unavailable) {
   camera_lost = camera_lost || camera_stream_lost;
   radar_lost = radar_lost || radar_stream_lost;
   // a stream watchdog enters the fallback at once: its timeout already is the persistence check
@@ -179,7 +179,7 @@ Mode ModeStateMachine::step(bool camera_lost, bool radar_lost, Mode frame_mode, 
   lost_rad_ = radar_stream_lost ? std::max(lost_rad_ + 1, enter_) : radar_lost ? lost_rad_ + 1 : 0;
   const bool cam_out = lost_cam_ >= enter_, rad_out = lost_rad_ >= enter_;
   Mode target;
-  if (cam_out && rad_out) target = UNAVAILABLE;
+  if (unavailable || (cam_out && rad_out)) target = UNAVAILABLE;
   else if (cam_out) target = FALLBACK_RADAR;
   else if (rad_out) target = FALLBACK_CAMERA;
   else target = (frame_mode == NOMINAL || frame_mode == DEGRADED) ? frame_mode : mode_;

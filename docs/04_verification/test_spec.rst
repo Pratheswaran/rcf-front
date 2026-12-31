@@ -226,12 +226,16 @@ Test Specification
 
 .. test:: Function unavailable outside the ODD and without inputs
    :id: TEST_SYS_016
-   :status: open (not implemented: no speed limit and no ego-motion watchdog in the monitor yet)
+   :status: partial (speed limit and ego-motion loss pass on injected replays; both-sensors-lost case not replayed)
    :verifies: REQ_SYS_016
 
    Replay drives with injected faults and drive the CARLA ego above the ODD: ego speed above 70 km/h, ego-motion
    input stopped for more than 200 ms, camera and radar both stopped for more than 250 ms. Pass if the monitor
-   reports UNAVAILABLE in each case within the stated time and fusion_trt publishes no objects. Status: the
-   both-sensors-lost case maps to UNAVAILABLE in the monitor's mode logic (not yet replayed); the speed limit and
-   the ego-motion watchdog are not implemented. Consequence: the CARLA runs at 80 km/h (ADR-0021, ADR-0022) ran
-   with the function active outside the ODD.
+   reports UNAVAILABLE in each case within the stated time and fusion_trt publishes no objects.
+   Result (Week 13): the monitor's ``OddCheck`` (70 km/h, released 2 km/h below) and an ``/ego/twist`` watchdog
+   (0.2 s) put the state machine in UNAVAILABLE at once, in Python and C++. Replays of scene-0061 with a scripted
+   ego twist instead of ego_motion_node (``tools/replay/fake_twist.py``, ``EGO_FAKE=overspeed|loss``):
+   80 km/h for 3 s -> UNAVAILABLE after 28 ms, back to NOMINAL 329 ms after; ego twist stopped for 3 s ->
+   UNAVAILABLE after 201 ms (watchdog), back 532 ms after; C++ = Python on every step, 0 false alarms; the 7-case
+   fault campaign unchanged. Open: the both-sensors-lost case (no combined fault in the injector yet) and a real
+   drive above 70 km/h. The earlier CARLA runs at 80 km/h (ADR-0021, ADR-0022) ran without this check.

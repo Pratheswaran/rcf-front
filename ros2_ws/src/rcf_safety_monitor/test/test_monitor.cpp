@@ -219,3 +219,17 @@ TEST(Monitor, TemporalBlockageMatchesPython) {
   EXPECT_EQ(assess(img.data(), W, H, 50, Thresholds{}, false, false, /*blocked=*/true).reasons, CAM_BLOCKED);
   EXPECT_EQ(assess(img.data(), W, H, 50, Thresholds{}, false, false, true).mode, DEGRADED);
 }
+
+TEST(Monitor, OddSpeedLimitAndUnavailableMatchPython) {
+  OddCheck odd;
+  const double seq[] = {10.0, 19.4, 19.5, 19.0, 18.9, 18.8, 19.5};   // 70 km/h = 19.44 m/s, released below 18.89
+  const bool want[] = {false, false, true, true, true, false, true};
+  for (int i = 0; i < 7; ++i) EXPECT_EQ(odd.update(seq[i]), want[i]) << "step " << i;
+  ModeStateMachine sm(2, 3);
+  EXPECT_EQ(sm.step(false, false, NOMINAL), NOMINAL);
+  EXPECT_EQ(sm.step(false, false, NOMINAL, false, false, true), UNAVAILABLE);   // at once, no debounce
+  EXPECT_EQ(sm.step(false, false, NOMINAL, false, false, true), UNAVAILABLE);
+  EXPECT_EQ(sm.step(false, false, NOMINAL), UNAVAILABLE);
+  EXPECT_EQ(sm.step(false, false, NOMINAL), UNAVAILABLE);
+  EXPECT_EQ(sm.step(false, false, NOMINAL), NOMINAL);   // recovery after 3 healthy frames
+}

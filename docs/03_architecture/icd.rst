@@ -75,7 +75,8 @@ times. Rates are those of the nuScenes recordings used for replay.
      - per image, plus watchdog steps
      - active and single-frame mode, camera / radar lost, reasons, six camera metrics, frame change, radar
        point count, stream watchdog and frozen flags, share of stuck tiles and the ego speed used by the
-       temporal blockage check (reason bit 16 cam_blocked, ADR-0023), processing time
+       temporal blockage check (reason bit 16 cam_blocked, ADR-0023), ego-motion-lost and over-speed flags
+       (REQ_SYS_016: either one -> UNAVAILABLE), processing time
    * - ``/safety/degraded``
      - std_msgs/Bool
      - safety monitor -> AEB demo

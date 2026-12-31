@@ -6,6 +6,8 @@
 //             /radar/front/points              raw radar scans: arrival only (radar stream watchdog)
 //             /ego/twist                       geometry_msgs/TwistWithCovarianceStamped: speed for the blockage
 //                                              check (ADR-0023; latest value at processing time, published)
+//                                              and the ODD / input checks of REQ_SYS_016: speed above 70 km/h
+//                                              or no twist for ego_timeout_s -> UNAVAILABLE at once
 // Publishes   /safety/health                   rcf_msgs/SensorHealth per frame (and per watchdog period)
 //             /safety/degraded                 std_msgs/Bool, true whenever the active mode is not NOMINAL
 //                                              (AEB demo: new escalations capped at FCW, REQ_SYS_015)
@@ -78,7 +80,11 @@ class MonitorNode : public rclcpp::Node {
     thr_.cam_stuck_min_speed = declare_parameter("cam_stuck_min_speed", thr_.cam_stuck_min_speed);
     thr_.cam_info_dark = declare_parameter("cam_info_dark", thr_.cam_info_dark);
     thr_.cam_info_bright = declare_parameter("cam_info_bright", thr_.cam_info_bright);
+    thr_.odd_max_speed = declare_parameter("odd_max_speed", thr_.odd_max_speed);
+    thr_.odd_speed_hysteresis = declare_parameter("odd_speed_hysteresis", thr_.odd_speed_hysteresis);
+    thr_.ego_timeout_s = declare_parameter("ego_timeout_s", thr_.ego_timeout_s);
     tb_ = mon::TemporalBlockage(thr_);
+    odd_ = mon::OddCheck(thr_);
     radar_wait_s_ = declare_parameter("radar_wait_s", 0.2);
     decode_scale_ = static_cast<int>(declare_parameter("decode_scale", static_cast<int64_t>(2)));
     camera_timeout_s_ = declare_parameter("camera_timeout_s", 0.25);
@@ -105,9 +111,14 @@ class MonitorNode : public rclcpp::Node {
         });
     twist_sub_ = create_subscription<geometry_msgs::msg::TwistWithCovarianceStamped>(
         "/ego/twist", rclcpp::QoS(50),
-        [this](geometry_msgs::msg::TwistWithCovarianceStamped::ConstSharedPtr m) { speed_ = m->twist.twist.linear.x; });
+        [this](geometry_msgs::msg::TwistWithCovarianceStamped::ConstSharedPtr m) {
+          speed_ = m->twist.twist.linear.x;
+          last_twist_ = Clock::now();
+          ego_lost_ = false;   // the next frame decides the mode again (recovery hold as from any fallback)
+        });
     timer_ = create_wall_timer(std::chrono::milliseconds(20), [this] {
       tryProcess(true);
+      egoWatchdog();
       radarWatchdog();
       watchdog();
     });
@@ -177,7 +188,8 @@ class MonitorNode : public rclcpp::Node {
       fc_.reset();
       a = mon::assess(nullptr, kW, kH, radar_points, thr_, false, radar_stream_lost_);
     }
-    const mon::Mode active = sm_.step(a.camera_lost, a.radar_lost, a.mode, false, radar_stream_lost_);
+    odd_.update(speed);
+    const mon::Mode active = sm_.step(a.camera_lost, a.radar_lost, a.mode, false, radar_stream_lost_, unavailable());
     const double ms = std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
     proc_ms_.push_back(ms);
     last_ = a;
@@ -195,7 +207,21 @@ class MonitorNode : public rclcpp::Node {
     a.radar_lost = true;
     a.radar_points = -1;
     a.mode = a.camera_lost ? mon::UNAVAILABLE : mon::FALLBACK_CAMERA;
-    const mon::Mode active = sm_.step(a.camera_lost, true, a.mode, false, true);
+    const mon::Mode active = sm_.step(a.camera_lost, true, a.mode, false, true, unavailable());
+    publish(this->now(), rcf_msgs::msg::SensorHealth::SOURCE_WATCHDOG, active, a, 0.0, false, false,
+            std::numeric_limits<double>::infinity());
+  }
+
+  bool unavailable() const { return ego_lost_ || odd_.over(); }
+
+  // No ego twist for ego_timeout_s: function unavailable at once (REQ_SYS_016), published now
+  void egoWatchdog() {
+    if (last_twist_ == Clock::time_point{} || ego_lost_) return;
+    if (Clock::now() - last_twist_ < std::chrono::duration<double>(thr_.ego_timeout_s)) return;
+    ego_lost_ = true;
+    ++ego_watchdog_steps_;
+    const mon::Assessment a = last_;
+    const mon::Mode active = sm_.step(a.camera_lost, a.radar_lost, a.mode, false, radar_stream_lost_, true);
     publish(this->now(), rcf_msgs::msg::SensorHealth::SOURCE_WATCHDOG, active, a, 0.0, false, false,
             std::numeric_limits<double>::infinity());
   }
@@ -215,7 +241,7 @@ class MonitorNode : public rclcpp::Node {
     a.radar_points = -1;
     a.mode = a.radar_lost ? mon::UNAVAILABLE : mon::FALLBACK_RADAR;
     last_ = a;
-    const mon::Mode active = sm_.step(true, a.radar_lost, a.mode, true, radar_stream_lost_);
+    const mon::Mode active = sm_.step(true, a.radar_lost, a.mode, true, radar_stream_lost_, unavailable());
     publish(this->now(), rcf_msgs::msg::SensorHealth::SOURCE_WATCHDOG, active, a, 0.0, true, false,
             std::numeric_limits<double>::infinity());
   }
@@ -246,6 +272,8 @@ class MonitorNode : public rclcpp::Node {
     h.cam_change = change;
     h.cam_stuck_share = stuck_share;
     h.ego_speed = speed;
+    h.ego_motion_lost = ego_lost_;
+    h.over_speed = odd_.over();
     h.processing_ms = static_cast<float>(ms);
     health_pub_->publish(h);
 
@@ -292,6 +320,10 @@ class MonitorNode : public rclcpp::Node {
   mon::FrameChange fc_;
   mon::TemporalBlockage tb_;
   double speed_ = 0.0;
+  mon::OddCheck odd_;
+  bool ego_lost_ = false;
+  Clock::time_point last_twist_{};
+  std::size_t ego_watchdog_steps_ = 0;
   mon::Assessment last_{};
   bool radar_stream_lost_ = false;
   Clock::time_point last_scan_{};

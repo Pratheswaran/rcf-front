@@ -39,7 +39,7 @@ from sensor_msgs.msg import CompressedImage
 from rcf_msgs.msg import SensorHealth
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "perception"))
-from rcf.monitor import FrameChange, ModeStateMachine, TemporalBlockage, assess, load_thresholds  # noqa: E402
+from rcf.monitor import FrameChange, ModeStateMachine, OddCheck, TemporalBlockage, assess, load_thresholds  # noqa: E402
 
 W, H = 800, 448
 REQ_LATENCY_MS = 300.0
@@ -167,6 +167,8 @@ def main() -> None:
     sm = ModeStateMachine()
     fc = FrameChange()
     tb = TemporalBlockage(thr)   # fed the speed the node used (published in ego_speed)
+    odd = OddCheck(thr)          # REQ_SYS_016 speed limit, same speed; ego watchdog flag taken from the message
+    n_unavail = 0
     n_frozen = n_blocked = 0
     worst = {k: 0.0 for k in METRICS}
     flag_fail = mode_fail = 0
@@ -177,10 +179,13 @@ def main() -> None:
             if m.camera_stream_lost:
                 fc.reset()
                 flag_fail += not (m.camera_lost and m.radar_lost == m.radar_stream_lost)
-            else:
-                flag_fail += not (m.radar_stream_lost and m.radar_lost)
+            elif m.radar_stream_lost:
+                flag_fail += not m.radar_lost
+            else:                                 # ego-motion watchdog (REQ_SYS_016)
+                flag_fail += not m.ego_motion_lost
             ref_mode = sm.step({"camera_lost": m.camera_lost, "radar_lost": m.radar_lost, "mode": MODES[m.frame_mode]},
-                               camera_stream_lost=m.camera_stream_lost, radar_stream_lost=m.radar_stream_lost)
+                               camera_stream_lost=m.camera_stream_lost, radar_stream_lost=m.radar_stream_lost,
+                               unavailable=bool(m.ego_motion_lost or m.over_speed))
             mode_fail += MODES[m.mode] != ref_mode
             bar.append((drive_t(arrival), MODES[m.mode]))
             continue
@@ -196,7 +201,9 @@ def main() -> None:
         share_ok = (np.isnan(tb.share) and np.isnan(m.cam_stuck_share)) or tb.share == m.cam_stuck_share
         ref = assess({"image": img, "radar": np.zeros((max(m.radar_points, 0), 1)), "frozen": frozen,
                       "radar_stream_lost": bool(m.radar_stream_lost), "blocked": blocked}, thr)
-        ref_mode = sm.step(ref, radar_stream_lost=bool(m.radar_stream_lost))
+        over = odd.update(float(m.ego_speed))
+        n_unavail += bool(m.ego_motion_lost or over)
+        ref_mode = sm.step(ref, radar_stream_lost=bool(m.radar_stream_lost), unavailable=bool(m.ego_motion_lost or over))
         node_vals = {k: float(getattr(m, f)) for k, f in METRICS.items()}
         for k in METRICS:
             r = ref["camera"][k]
@@ -205,7 +212,7 @@ def main() -> None:
         flags_ok = (m.camera_lost == ref["camera_lost"] and m.radar_lost == ref["radar_lost"]
                     and node_reasons == sorted(ref["reasons"]) and MODES[m.frame_mode] == ref["mode"]
                     and m.camera_frozen == frozen and (m.cam_change == change)    # exact: integer sums both sides
-                    and share_ok)
+                    and share_ok and bool(m.over_speed) == over)
         mode_ok = MODES[m.mode] == ref_mode
         flag_fail += not flags_ok
         mode_fail += not mode_ok
@@ -229,7 +236,8 @@ def main() -> None:
     print(f"camera metrics, worst relative error (tol {args.tol:g}): "
           + ", ".join(f"{k} {v:.2e}" for k, v in worst.items()))
     print(f"per-step flags (camera_lost, radar_lost, reasons, frame mode, frozen, frame change, stuck share): "
-          f"{len(events) - flag_fail}/{len(events)} identical; frozen frames {n_frozen}, blocked frames {n_blocked}")
+          f"{len(events) - flag_fail}/{len(events)} identical; frozen frames {n_frozen}, blocked frames {n_blocked}, "
+          f"frames out of ODD or without ego motion {n_unavail}")
     print(f"active mode after debouncing (frames + watchdog steps): {len(events) - mode_fail}/{len(events)} identical")
     if first_fail:
         print(f"  first mismatch at stamp {first_fail[0]}: frame mode node {first_fail[1]} / python {first_fail[2]}, "
