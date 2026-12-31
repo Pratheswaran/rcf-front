@@ -27,6 +27,13 @@ if(ament_cmake_FOUND)
   target_link_libraries(ego_motion_node rcf_ego_motion_core)
   ament_target_dependencies(ego_motion_node rclcpp sensor_msgs geometry_msgs)
   install(TARGETS ego_motion_node DESTINATION lib/${PROJECT_NAME})
+  # radar health (v1.1, REQ_SYS_007/008): independent of the EKF on purpose
+  find_package(tf2_msgs REQUIRED)
+  find_package(rcf_msgs REQUIRED)
+  add_executable(radar_health_node src/radar_health_node.cpp)
+  target_link_libraries(radar_health_node rcf_ego_motion_core)
+  ament_target_dependencies(radar_health_node rclcpp sensor_msgs tf2_msgs rcf_msgs)
+  install(TARGETS radar_health_node DESTINATION lib/${PROJECT_NAME})
 
   install(DIRECTORY include/ DESTINATION include)
   install(TARGETS rcf_ego_motion_core EXPORT export_rcf_ego_motion

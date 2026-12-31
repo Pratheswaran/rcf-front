@@ -13,6 +13,8 @@
   <depend>rclcpp</depend>
   <depend>sensor_msgs</depend>
   <depend>geometry_msgs</depend>
+  <depend>tf2_msgs</depend>
+  <depend>rcf_msgs</depend>
   <test_depend>ament_cmake_gtest</test_depend>
 
   <export>
