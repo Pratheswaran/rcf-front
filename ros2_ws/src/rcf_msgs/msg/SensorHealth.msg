@@ -12,6 +12,7 @@ uint8 REASON_CAM_DARK = 2
 uint8 REASON_CAM_SATURATED = 4
 uint8 REASON_CAM_BLUR = 8
 uint8 REASON_CAM_BLOCKED = 16        # temporal check: lens area stopped changing while moving (ADR-0023)
+uint8 REASON_EGO_INCONSISTENT = 32   # radar_health_node: CAN and radar ego speed disagree (REQ_SYS_008)
 
 uint8 SOURCE_FRAME = 0
 uint8 SOURCE_WATCHDOG = 1
@@ -38,4 +39,5 @@ float64 cam_stuck_share            # share of tiles unchanged over cam_stuck_lag
 float64 ego_speed                  # m/s from /ego/twist used by the blockage check (NaN in watchdog messages)
 bool ego_motion_lost               # REQ_SYS_016: no /ego/twist for ego_timeout_s -> UNAVAILABLE
 bool over_speed                    # REQ_SYS_016: ego speed above the ODD limit (70 km/h) -> UNAVAILABLE
+bool ego_inconsistent              # REQ_SYS_008: latest /ego/radar_health is INCONSISTENT -> reason, DEGRADED
 float32 processing_ms

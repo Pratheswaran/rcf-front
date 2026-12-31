@@ -24,6 +24,10 @@ fi
 EGO=$!
 ros2_ws/install/rcf_radar_preproc/lib/rcf_radar_preproc/radar_preproc_node --ros-args -p reference:=camera &
 RADAR=$!
+# radar health (v1.1, REQ_SYS_008): CAN vs radar ego speed -> /ego/radar_health -> monitor reason ego_inconsistent
+SIGN=$(python3 -c "import json; print(json.load(open('outputs/ego/radar_ego_v1.0-mini.json'))['doppler_sign'])" 2>/dev/null || echo 1.0)
+ros2_ws/install/rcf_ego_motion/lib/rcf_ego_motion/radar_health_node --ros-args -p doppler_sign:="$SIGN" &
+RH=$!
 # shellcheck disable=SC2086
 ros2_ws/install/rcf_safety_monitor/lib/rcf_safety_monitor/safety_monitor_node --ros-args \
   --params-file ros2_ws/src/rcf_safety_monitor/config/thresholds.yaml ${MONITOR_ARGS} &
@@ -37,11 +41,11 @@ python tools/replay/replay_mcap.py --bag "$BAG" --rate "$RATE" \
            /camera/front/camera_info /camera/front/image/compressed /tf
 wait $CHECK
 STATUS=$?
-for P in $MON $RADAR $EGO; do kill -TERM $P 2>/dev/null || true; done
+for P in $MON $RH $RADAR $EGO; do kill -TERM $P 2>/dev/null || true; done
 for _ in 1 2 3 4 5 6 7 8 9 10; do
   kill -0 $MON 2>/dev/null || kill -0 $RADAR 2>/dev/null || kill -0 $EGO 2>/dev/null || break
   sleep 0.3
 done
-kill -9 $MON $RADAR $EGO 2>/dev/null || true
+kill -9 $MON $RH $RADAR $EGO 2>/dev/null || true
 echo "replay finished"
 exit $STATUS

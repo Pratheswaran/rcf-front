@@ -10,7 +10,8 @@ digraph GSN {
   "G_SG_01" [shape=box, style="filled", fillcolor="#E8F1FB", label="SG_01 (ASIL C)\nAvoid unintended automatic\nbraking (met)", URL="hara.html#SG_01" target="_top"];
   "S_SG_01" [shape=parallelogram, style="filled", fillcolor="#F3F3F3", label="Argue over the requirements\nthat satisfy SG_01"];
   "G_REQ_SYS_002" [shape=box, style="filled,dashed", fillcolor="#FCE8C3", label="REQ_SYS_002 (ASIL C)\nSensor degradation detection\nis met\n<> UNDEVELOPED\nTEST_SYS_002: failed (6 of 7 fault\ncases within 300 ms; a 50 % lens\nblockage is detected after 1.4 s)", URL="../02_requirements/system_reqs.html#REQ_SYS_002" target="_top", tooltip="TEST_SYS_002: failed (6 of 7 fault cases within 300 ms; a 50 % lens blockage is detected after 1.4 s)"];
-  "G_REQ_SYS_008" [shape=box, style="filled,dashed", fillcolor="#FCE8C3", label="REQ_SYS_008 (ASIL C)\nEgo-motion consistency\nmonitoring is met\n<> UNDEVELOPED\nTEST_SYS_008: partial (algorithm\nverified offline in Python on\nnuScenes-mini; not in the C++\nchain, not reported to the safety\nmonitor)", URL="../02_requirements/system_reqs.html#REQ_SYS_008" target="_top", tooltip="TEST_SYS_008: partial (algorithm verified offline in Python on nuScenes-mini; not in the C++ chain, not reported to the safety monitor)"];
+  "G_REQ_SYS_008" [shape=box, style="filled", fillcolor="#E8F1FB", label="REQ_SYS_008 (ASIL C)\nEgo-motion consistency\nmonitoring is met", URL="../02_requirements/system_reqs.html#REQ_SYS_008" target="_top"];
+  "Sn_TEST_SYS_008" [shape=circle, style="filled", fillcolor="#D9F2DC", label="TEST_SYS_008\npassed", width=1.3 fixedsize=true, URL="../04_verification/test_spec.html#TEST_SYS_008" target="_top", tooltip="passed (C++ chain on replay: 2 s slip reported after 1.19 s, 0.6 s slip correctly not reported, 0 false alarms)"];
   "G_REQ_SYS_015" [shape=box, style="filled", fillcolor="#E8F1FB", label="REQ_SYS_015 (ASIL C)\nDegraded-mode behaviour is met", URL="../02_requirements/system_reqs.html#REQ_SYS_015" target="_top"];
   "Sn_TEST_SYS_015" [shape=circle, style="filled", fillcolor="#D9F2DC", label="TEST_SYS_015\npassed", width=1.3 fixedsize=true, URL="../04_verification/test_spec.html#TEST_SYS_015" target="_top", tooltip="passed (one drive, three faults; demonstration)"];
   "G_REQ_SYS_016" [shape=box, style="filled,dashed", fillcolor="#FCE8C3", label="REQ_SYS_016 (ASIL C)\nOut-of-ODD and missing-input\nhandling is met\n<> UNDEVELOPED\nTEST_SYS_016: partial (speed limit\nand ego-motion loss pass on\ninjected replays; both-sensors-\nlost case not replayed)", URL="../02_requirements/system_reqs.html#REQ_SYS_016" target="_top", tooltip="TEST_SYS_016: partial (speed limit and ego-motion loss pass on injected replays; both-sensors-lost case not replayed)"];
@@ -27,7 +28,7 @@ digraph GSN {
   "Sn_TEST_SYS_005" [shape=circle, style="filled", fillcolor="#D9F2DC", label="TEST_SYS_005\npassed", width=1.3 fixedsize=true, URL="../04_verification/test_spec.html#TEST_SYS_005" target="_top", tooltip="passed (nuScenes-mini)"];
   "G_REQ_SYS_006" [shape=box, style="filled", fillcolor="#E8F1FB", label="REQ_SYS_006 (ASIL A)\nRadar-camera time alignment is\nmet", URL="../02_requirements/system_reqs.html#REQ_SYS_006" target="_top"];
   "Sn_TEST_SYS_006" [shape=circle, style="filled", fillcolor="#D9F2DC", label="TEST_SYS_006\npassed", width=1.3 fixedsize=true, URL="../04_verification/test_spec.html#TEST_SYS_006" target="_top", tooltip="passed"];
-  "G_REQ_SYS_007" [shape=box, style="filled,dashed", fillcolor="#FCE8C3", label="REQ_SYS_007 (ASIL A)\nOnline radar yaw-misalignment\nestimation is met\n<> UNDEVELOPED\nTEST_SYS_007: partial (algorithm\nverified offline in Python on\nnuScenes-mini; not in the C++\nchain)", URL="../02_requirements/system_reqs.html#REQ_SYS_007" target="_top", tooltip="TEST_SYS_007: partial (algorithm verified offline in Python on nuScenes-mini; not in the C++ chain)"];
+  "G_REQ_SYS_007" [shape=box, style="filled,dashed", fillcolor="#FCE8C3", label="REQ_SYS_007 (ASIL A)\nOnline radar yaw-misalignment\nestimation is met\n<> UNDEVELOPED\nTEST_SYS_007: partial (C++ node\nruns and equals Python on a real\ndrive; injected-offset replay not\nyet run)", URL="../02_requirements/system_reqs.html#REQ_SYS_007" target="_top", tooltip="TEST_SYS_007: partial (C++ node runs and equals Python on a real drive; injected-offset replay not yet run)"];
   "G_REQ_SYS_009" [shape=box, style="filled", fillcolor="#E8F1FB", label="REQ_SYS_009 (ASIL A)\nDetected object classes and\nzone is met", URL="../02_requirements/system_reqs.html#REQ_SYS_009" target="_top"];
   "Sn_TEST_SYS_009" [shape=circle, style="filled", fillcolor="#D9F2DC", label="TEST_SYS_009\npassed", width=1.3 fixedsize=true, URL="../04_verification/test_spec.html#TEST_SYS_009" target="_top", tooltip="passed (nuScenes trainval, val split)"];
   "G_REQ_SYS_010" [shape=box, style="filled", fillcolor="#E8F1FB", label="REQ_SYS_010 (ASIL A)\nVulnerable road user recall is\nmet", URL="../02_requirements/system_reqs.html#REQ_SYS_010" target="_top"];
@@ -69,6 +70,7 @@ digraph GSN {
   "S0" -> "G_SG_01";
   "G_SG_01" -> "S_SG_01";
   "S_SG_01" -> "G_REQ_SYS_002";
+  "G_REQ_SYS_008" -> "Sn_TEST_SYS_008";
   "S_SG_01" -> "G_REQ_SYS_008";
   "G_REQ_SYS_015" -> "Sn_TEST_SYS_015";
   "S_SG_01" -> "G_REQ_SYS_015";

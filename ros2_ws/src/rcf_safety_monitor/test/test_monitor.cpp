@@ -233,3 +233,16 @@ TEST(Monitor, OddSpeedLimitAndUnavailableMatchPython) {
   EXPECT_EQ(sm.step(false, false, NOMINAL), UNAVAILABLE);
   EXPECT_EQ(sm.step(false, false, NOMINAL), NOMINAL);   // recovery after 3 healthy frames
 }
+
+TEST(Monitor, EgoInconsistencyDegradesAndKeepsFallbacks) {
+  const auto img = makePattern(0);
+  const Thresholds t;
+  const Assessment a0 = assess(img.data(), W, H, 50, t);
+  const Assessment a1 = assess(img.data(), W, H, 50, t, false, false, false, true);
+  EXPECT_EQ(a1.reasons, static_cast<std::uint8_t>(a0.reasons | EGO_INCONSISTENT));
+  if (!a0.camera_lost && !a0.radar_lost) {
+    EXPECT_EQ(a1.mode, DEGRADED);
+  }
+  const Assessment lost = assess(img.data(), W, H, 0, t, false, false, false, true);   // radar lost wins
+  EXPECT_EQ(lost.mode, a0.camera_lost ? UNAVAILABLE : FALLBACK_CAMERA);
+}

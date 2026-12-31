@@ -35,29 +35,40 @@ Test Specification
 
 .. test:: Radar yaw-misalignment detection with injected offsets
    :id: TEST_SYS_007
-   :status: partial (algorithm verified offline in Python on nuScenes-mini; not in the C++ chain)
+   :status: partial (C++ node runs and equals Python on a real drive; injected-offset replay not yet run)
    :verifies: REQ_SYS_007
-   :level: dataset
+   :level: dataset, replay
 
    Replay every scene with at least 40 usable scans (speed > 3 m/s, yaw rate < 10 deg/s) with injected
    yaw offsets of 0, +/-0.5, +/-1, +/-2 and +/-3 deg (``tools/ego/misalignment_study.py``). Pass if every
    offset is estimated within 0.3 deg of the injected value (relative to the 0-deg baseline) within 30 s.
    nuScenes-mini result: all offsets recovered, convergence 0.1 to 8.3 s.
-   Deployment status (audit, Dec 31): the algorithm is verified offline in Python only; it does not yet run in
-   the C++ / ROS 2 chain, so the system-level requirement is only partly met.
+   Deployment status: the audit (Dec 31) found this verified offline in Python only. v1.1: the C++
+   ``radar_health_node`` estimates the misalignment online from every raw radar scan (golden-tested core);
+   on the scene-0061 replay it equals the Python reference on every scan and estimates -0.383 deg (111 scans).
+   Open: replay with injected mounting offsets through the node (the pass criterion above).
 
 .. test:: CAN-vs-radar consistency with injected wheel faults
    :id: TEST_SYS_008
-   :status: partial (algorithm verified offline in Python on nuScenes-mini; not in the C++ chain, not reported to the safety monitor)
+   :status: passed (C++ chain on replay: 2 s slip reported after 1.19 s, 0.6 s slip correctly not reported, 0 false alarms)
    :verifies: REQ_SYS_008
-   :level: dataset
+   :level: dataset, replay
 
    Inject five wheel-signal conditions per scene (nominal, tyre +8%, 2 s slip of +2 m/s, 0.6 s slip,
    frozen wheels) and run the monitor against radar Doppler speed (``tools/ego/consistency_study.py``).
    Pass if no condition is flagged unless the speeds differ by more than 0.5 m/s for longer than 1 s, and
    every such condition is flagged. nuScenes-mini result: 50/50 correct, 2 s slip flagged after 1.03 to 1.13 s.
-   Deployment status (audit, Dec 31): the algorithm is verified offline in Python only; it does not yet run in
-   the C++ / ROS 2 chain and nothing reports an inconsistency to the safety monitor, so the system-level requirement is only partly met.
+   Deployed chain (v1.1, after the Dec 31 audit found it offline only): ``radar_health_node`` (C++, independent of
+   the EKF) compares rear-wheel speed with radar Doppler ego speed on every raw scan and publishes the state;
+   the safety monitor turns INCONSISTENT into DEGRADED (reason ego_inconsistent), so the AEB only warns.
+   Replays of scene-0061 with wheel faults injected into the CAN recording (``tools/replay/inject_faults.py``,
+   ``wheel_*``), node = Python on every scan and frame: 2 s slip (+2 m/s) -> DEGRADED after 1,185 ms (limit 1.3 s:
+   1 s rule + one scan + one frame), back to NOMINAL after the slip; 0.6 s slip not reported (correct); tyre +8 %
+   and frozen wheels not reported, correctly by the rule: the drive is slow (4.2-4.8 m/s), so the injected error
+   peaked at 0.38 m/s (tyre) and stayed above 0.5 m/s for only 0.20 s (frozen); 0 false alarms; the 7-case fault
+   campaign unchanged. Clean drive: wheel-radar speed gap median 0.044, max 0.163 m/s. Limits: one slow drive, so
+   the tyre and frozen faults were not exercised above the threshold; a fixed 0.5 m/s threshold cannot see an
+   8 % radius error below about 6 m/s.
 
 .. test:: Four-class detection in the forward zone
    :id: TEST_SYS_009

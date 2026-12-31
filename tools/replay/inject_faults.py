@@ -38,8 +38,12 @@ from rcf.data import mcap_export as m  # noqa: E402
 CAM, INFO, RADAR = "/camera/front/image/compressed", "/camera/front/camera_info", "/radar/front/points"
 CORRUPT = {"cam_black": ("cam_frame_loss", 5), "cam_blockage": ("cam_blockage", 5),
            "cam_blur": ("cam_blur", 4), "cam_glare": ("cam_glare", 4)}
-FAULTS = tuple(CORRUPT) + ("cam_dropout", "cam_frozen", "radar_loss")
-TOPIC = {f: (RADAR if f == "radar_loss" else CAM) for f in FAULTS}
+WHEEL = "/vehicle/wheel_speeds"
+# wheel faults (v1.1, REQ_SYS_008; as tools/ego/consistency_study.py): +2 m/s spin for 2 s / 0.6 s, tyre +8 %, frozen
+WHEEL_FAULTS = {"wheel_slip2": 2.0, "wheel_slip06": 0.6, "wheel_tyre8": None, "wheel_frozen": None}
+WHEEL_RADIUS_M = 0.302                    # ego_motion / radar_health default: rpm <-> m/s
+FAULTS = tuple(CORRUPT) + ("cam_dropout", "cam_frozen", "radar_loss") + tuple(WHEEL_FAULTS)
+TOPIC = {f: (RADAR if f == "radar_loss" else WHEEL if f in WHEEL_FAULTS else CAM) for f in FAULTS}
 
 
 def stamp_ns(st) -> int:
@@ -69,7 +73,9 @@ def main() -> None:
         shutil.rmtree(out)                     # rosbags refuses to overwrite
     out.parent.mkdir(parents=True, exist_ok=True)
 
-    affected, dropped, last_good = [], 0, None
+    if WHEEL_FAULTS.get(args.fault):        # the slip faults have their own duration
+        args.duration = WHEEL_FAULTS[args.fault]
+    affected, dropped, last_good, frozen_rpm = [], 0, None, None
     with AnyReader([Path(args.bag)]) as reader, Writer(out, version=8, storage_plugin=StoragePlugin.MCAP) as writer:
         conns = {}
         t_first = None
@@ -86,6 +92,20 @@ def main() -> None:
                     dropped += topic != INFO
                     continue
                 us = st // 1000
+                if args.fault in WHEEL_FAULTS:
+                    rpm = np.asarray(msg.velocity, dtype=np.float64)
+                    if args.fault == "wheel_frozen":
+                        frozen_rpm = rpm if frozen_rpm is None else frozen_rpm
+                        rpm = frozen_rpm
+                    elif args.fault == "wheel_tyre8":
+                        rpm = rpm * 1.08
+                    else:
+                        rpm = rpm + 2.0 * 60.0 / (2.0 * np.pi * WHEEL_RADIUS_M)
+                    raw = m.serialize(m.wheel_speeds(us, *rpm[:4]))
+                    if topic not in conns:
+                        conns[topic] = writer.add_connection(topic, conn.msgtype, typestore=m.TYPESTORE)
+                    writer.write(conns[topic], t, raw)
+                    continue
                 if args.fault == "cam_frozen":
                     jpeg = last_good
                 else:

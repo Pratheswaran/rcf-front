@@ -197,7 +197,8 @@ def assess(sample: dict, thr: Thresholds = None) -> dict:
 
     Optional sample keys: "frozen" (the image did not change against the previous frame: camera lost) and
     "radar_stream_lost" (the radar stream watchdog has fired: radar lost whatever the point count) and
-    "blocked" (TemporalBlockage flag: reason cam_blocked, mode DEGRADED)."""
+    "blocked" (TemporalBlockage flag: reason cam_blocked, mode DEGRADED) and "ego_inconsistent" (radar_health_node:
+    CAN and radar ego speed disagree, REQ_SYS_008 -> reason ego_inconsistent, mode DEGRADED)."""
     thr = thr or DEFAULT_THRESHOLDS
     cam = camera_health(sample["image"], thr) if "image" in sample else None
     rad = radar_health(sample["radar"])
@@ -214,6 +215,8 @@ def assess(sample: dict, thr: Thresholds = None) -> dict:
             reasons.append("cam_blur")
         if sample.get("blocked", False):
             reasons.append("cam_blocked")
+    if sample.get("ego_inconsistent", False):   # ego motion not trustworthy: no autonomous braking (v1.1)
+        reasons.append("ego_inconsistent")
     radar_lost = rad["points"] <= thr.radar_lost_points or bool(sample.get("radar_stream_lost", False))
     if cam_lost and radar_lost:
         mode = UNAVAILABLE

@@ -46,7 +46,8 @@ REQ_LATENCY_MS = 300.0
 MODES = ("NOMINAL", "DEGRADED", "FALLBACK_RADAR", "FALLBACK_CAMERA", "UNAVAILABLE")
 COLORS = {"NOMINAL": "#3a9a5b", "DEGRADED": "#e3b23c", "FALLBACK_RADAR": "#d9822b",
           "FALLBACK_CAMERA": "#8e5bb5", "UNAVAILABLE": "#c0392b"}
-REASONS = {1: "cam_featureless", 2: "cam_dark", 4: "cam_saturated", 8: "cam_blur", 16: "cam_blocked"}
+REASONS = {1: "cam_featureless", 2: "cam_dark", 4: "cam_saturated", 8: "cam_blur", 16: "cam_blocked",
+           32: "ego_inconsistent"}
 METRICS = {"std": "cam_std", "mean": "cam_mean", "dark_frac": "cam_dark_frac",
            "saturated_frac": "cam_saturated_frac", "featureless_frac": "cam_featureless_frac",
            "sharpness": "cam_sharpness"}
@@ -200,7 +201,8 @@ def main() -> None:
         n_blocked += blocked
         share_ok = (np.isnan(tb.share) and np.isnan(m.cam_stuck_share)) or tb.share == m.cam_stuck_share
         ref = assess({"image": img, "radar": np.zeros((max(m.radar_points, 0), 1)), "frozen": frozen,
-                      "radar_stream_lost": bool(m.radar_stream_lost), "blocked": blocked}, thr)
+                      "radar_stream_lost": bool(m.radar_stream_lost), "blocked": blocked,
+                      "ego_inconsistent": bool(m.ego_inconsistent)}, thr)
         over = odd.update(float(m.ego_speed))
         n_unavail += bool(m.ego_motion_lost or over)
         ref_mode = sm.step(ref, radar_stream_lost=bool(m.radar_stream_lost), unavailable=bool(m.ego_motion_lost or over))
@@ -258,16 +260,27 @@ def main() -> None:
         det = next(((t, mode) for t, mode in bar if t >= t_on - 1e-6 and mode != "NOMINAL"), None)
         detected = det is not None and det[0] <= t_off + 1.0
         latency = (det[0] - t_on) * 1e3 if detected else None
+        # wheel faults (REQ_SYS_008): flagged only after 0.5 m/s for > 1 s, so 1.0 s + one scan + one frame (1.3 s);
+        # a slip shorter than 1 s must NOT be reported
+        wheel = fault["fault"].startswith("wheel_")
+        req_ms = 1300.0 if wheel else REQ_LATENCY_MS
+        must_not = fault["fault"] == "wheel_slip06"
         rec = next((t for t, mode in bar if t > t_off and mode == "NOMINAL"), None) if detected else None
         recovery = (rec - t_off) * 1e3 if rec is not None else None
         modes_in = Counter(mode for t, mode in bar if t_on <= t <= t_off)
         result = {"fault": fault["fault"], "detected": bool(detected), "latency_ms": latency,
-                  "req_latency_ms": REQ_LATENCY_MS, "latency_met": bool(detected and latency <= REQ_LATENCY_MS),
+                  "req_latency_ms": req_ms, "must_not_report": must_not,
+                  "latency_met": bool(not detected) if must_not else bool(detected and latency <= req_ms),
                   "detected_mode": det[1] if detected else None, "recovery_ms": recovery,
                   "modes_during_fault": dict(modes_in), "fault_window_s": [t_on, t_off]}
         fault_box = (t_on, t_off, det[0] if detected else None)
-        print(f"FAULT {fault['fault']}: " + (f"detected as {det[1]} after {latency:.0f} ms (requirement {REQ_LATENCY_MS:.0f} ms: "
-              f"{'met' if result['latency_met'] else 'NOT met'})" if detected else "NOT DETECTED")
+        if detected:
+            verdict = ("must not be reported: NOT met" if must_not
+                       else f"{req_ms:.0f} ms: " + ("met" if result["latency_met"] else "NOT met"))
+            head = f"detected as {det[1]} after {latency:.0f} ms (requirement {verdict})"
+        else:
+            head = "not reported (requirement: must not be reported: met)" if must_not else "NOT DETECTED"
+        print(f"FAULT {fault['fault']}: {head}"
               + (f"; back to NOMINAL {recovery:.0f} ms after the last faulty sample" if recovery is not None else "; no recovery seen"))
         print(f"  active modes while the fault was on: {dict(modes_in)}")
 

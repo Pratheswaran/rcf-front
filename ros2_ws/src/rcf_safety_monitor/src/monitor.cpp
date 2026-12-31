@@ -148,7 +148,7 @@ bool TemporalBlockage::update(double t, const std::uint8_t* rgb, int width, int 
 }
 
 Assessment assess(const std::uint8_t* rgb, int width, int height, int radar_points, const Thresholds& t,
-                  bool frozen, bool radar_stream_lost, bool blocked) {
+                  bool frozen, bool radar_stream_lost, bool blocked, bool ego_inconsistent) {
   Assessment a{};
   a.radar_points = radar_points;
   a.camera_lost = true;
@@ -163,6 +163,7 @@ Assessment assess(const std::uint8_t* rgb, int width, int height, int radar_poin
     if (a.camera.sharpness < t.cam_sharpness) a.reasons |= CAM_BLUR;
     if (blocked) a.reasons |= CAM_BLOCKED;
   }
+  if (ego_inconsistent) a.reasons |= EGO_INCONSISTENT;   // ego motion not trustworthy: no autonomous braking
   a.radar_lost = radar_points <= t.radar_lost_points || radar_stream_lost;
   if (a.camera_lost && a.radar_lost) a.mode = UNAVAILABLE;
   else if (a.camera_lost) a.mode = FALLBACK_RADAR;

@@ -30,6 +30,7 @@
 
 #include <diagnostic_msgs/msg/diagnostic_array.hpp>
 #include <geometry_msgs/msg/twist_with_covariance_stamped.hpp>
+#include <rcf_msgs/msg/radar_health.hpp>
 #include <rcf_msgs/msg/sensor_health.hpp>
 #include <sensor_msgs/msg/compressed_image.hpp>
 #include <sensor_msgs/msg/point_cloud2.hpp>
@@ -111,6 +112,12 @@ class MonitorNode : public rclcpp::Node {
           last_scan_ = Clock::now();
           radar_stream_lost_ = false;
         });
+    // REQ_SYS_008 (v1.1): CAN vs radar ego-speed consistency from radar_health_node; INCONSISTENT -> DEGRADED.
+    // Missing messages are not evidence of inconsistency (the flag keeps its last value).
+    rh_sub_ = create_subscription<rcf_msgs::msg::RadarHealth>(
+        "/ego/radar_health", rclcpp::QoS(50), [this](const rcf_msgs::msg::RadarHealth::ConstSharedPtr& m) {
+          ego_inconsistent_ = m->consistency == rcf_msgs::msg::RadarHealth::INCONSISTENT;
+        });
     twist_sub_ = create_subscription<geometry_msgs::msg::TwistWithCovarianceStamped>(
         "/ego/twist", rclcpp::QoS(50),
         [this](const geometry_msgs::msg::TwistWithCovarianceStamped::ConstSharedPtr& m) {
@@ -184,11 +191,12 @@ class MonitorNode : public rclcpp::Node {
       frozen_ += frozen;
       const bool blocked = tb_.update(t_s, small.rgb.data(), kW, kH, speed);
       blocked_ += blocked;
-      a = mon::assess(small.rgb.data(), kW, kH, radar_points, thr_, frozen, radar_stream_lost_, blocked);
+      a = mon::assess(small.rgb.data(), kW, kH, radar_points, thr_, frozen, radar_stream_lost_, blocked,
+                      ego_inconsistent_);
     } catch (const std::exception& e) {   // corrupt frame = no usable image
       RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 2000, "undecodable camera frame: %s", e.what());
       fc_.reset();
-      a = mon::assess(nullptr, kW, kH, radar_points, thr_, false, radar_stream_lost_);
+      a = mon::assess(nullptr, kW, kH, radar_points, thr_, false, radar_stream_lost_, false, ego_inconsistent_);
     }
     odd_.update(speed);
     const mon::Mode active = sm_.step(a.camera_lost, a.radar_lost, a.mode, false, radar_stream_lost_, unavailable());
@@ -276,6 +284,7 @@ class MonitorNode : public rclcpp::Node {
     h.ego_speed = speed;
     h.ego_motion_lost = ego_lost_;
     h.over_speed = odd_.over();
+    h.ego_inconsistent = ego_inconsistent_;
     h.processing_ms = static_cast<float>(ms);
     health_pub_->publish(h);
 
@@ -324,6 +333,8 @@ class MonitorNode : public rclcpp::Node {
   double speed_ = 0.0;
   mon::OddCheck odd_;
   bool ego_lost_ = false;
+  bool ego_inconsistent_ = false;
+  rclcpp::Subscription<rcf_msgs::msg::RadarHealth>::SharedPtr rh_sub_;
   Clock::time_point last_twist_{};
   std::size_t ego_watchdog_steps_ = 0;
   mon::Assessment last_{};

@@ -4,7 +4,7 @@
 
 [![docs](https://github.com/Pratheswaran/rcf-front/actions/workflows/docs.yml/badge.svg)](https://github.com/Pratheswaran/rcf-front/actions/workflows/docs.yml) [![cpp](https://github.com/Pratheswaran/rcf-front/actions/workflows/cpp.yml/badge.svg)](https://github.com/Pratheswaran/rcf-front/actions/workflows/cpp.yml) · **[Engineering docs](https://pratheswaran.github.io/rcf-front)** · [Safety case (GSN)](https://pratheswaran.github.io/rcf-front/01_safety/safety_case.html) · [SOTIF analysis](https://pratheswaran.github.io/rcf-front/01_safety/sotif_analysis.html) · [DVP&R](https://pratheswaran.github.io/rcf-front/04_verification/dvp_r.html)
 
-> **Status (Dec 31, 2026): release v1.0.** 19 system requirements traced to ASIL-rated safety goals and to tests: **11 passed, 4 partial, 3 failed, 1 planned**. The failed and open ones are listed under [Known limitations](#known-limitations), not hidden.
+> **Status (Dec 31, 2026): release v1.0.** 19 system requirements traced to ASIL-rated safety goals and to tests: **12 passed, 3 partial, 3 failed, 1 planned**. The failed and open ones are listed under [Known limitations](#known-limitations), not hidden.
 
 ![Architecture: sensors -> ego motion, radar preprocessing, TensorRT fusion, tracker, AEB demo, supervised by an independent safety monitor](docs/assets/architecture.svg)
 
@@ -53,15 +53,15 @@ Metrics are front-zone only and **not** comparable to the nuScenes leaderboard. 
 |---|---|
 | [HARA](https://pratheswaran.github.io/rcf-front/01_safety/hara.html) | 5 hazardous events; SG_01 no unintended braking >= 0.25 g (**ASIL C**, decomposed into C(C) safety mechanisms + QM(C) learned chain); SG_02 detect in time (ASIL A) |
 | [SOTIF analysis](https://pratheswaran.github.io/rcf-front/01_safety/sotif_analysis.html) | 11 known unsafe scenarios: 2 mitigated, 4 accepted with reasons, **5 open**; why a statistical validation target (~3e5 h) is out of reach |
-| [GSN safety case](https://pratheswaran.github.io/rcf-front/01_safety/safety_case.html) | generated from the requirements and tests: 13 solutions, **14 undeveloped goals** shown as gaps |
-| [DVP&R](https://pratheswaran.github.io/rcf-front/04_verification/dvp_r.html) | 19 requirements with test level, acceptance criterion and result (11 / 4 / 3 / 1) |
+| [GSN safety case](https://pratheswaran.github.io/rcf-front/01_safety/safety_case.html) | generated from the requirements and tests: 14 solutions, **13 undeveloped goals** shown as gaps |
+| [DVP&R](https://pratheswaran.github.io/rcf-front/04_verification/dvp_r.html) | 19 requirements with test level, acceptance criterion and result (12 / 3 / 3 / 1) |
 | CI | strict docs build, traceability gate, safety case and DVP&R drift checks, C++ build + gtest, clang-tidy + cppcheck |
 
 ## Known limitations
 - **Not a product:** a demonstration AEB; the HARA values are illustrative and the code was not developed to an ASIL C process.
 - **REQ_SYS_002 failed:** a 50 % lens blockage takes 1.4 s to detect (300 ms required); water on the lens is not detected.
 - **REQ_SYS_011 / 012 failed:** uncertainty under-covers rare cells (truck/bus 0-15 m: 71 %); blur, low light, blockage and misalignment at severity 3 cost more than 20 % mAP.
-- **Two ego-motion checks run offline only:** radar misalignment estimation (REQ_SYS_007) and the CAN-vs-radar consistency monitor (REQ_SYS_008, an ASIL C safety mechanism in the HARA) are verified in Python but not yet in the C++ chain.
+- **Radar misalignment estimation (REQ_SYS_007)** now runs in the C++ chain and equals Python on a real drive, but the injected-offset test through the node is still open. The CAN-vs-radar consistency monitor (REQ_SYS_008, ASIL C) runs in C++ and degrades the function on a wheel fault; only slip faults were exercised (one slow drive).
 - **Pedestrian localisation** (90 % radius 2-3 m) causes the one remaining nuisance braking in the real-drive campaign.
 - **Evidence is small:** under 1 hour of real driving, one CARLA road, one run per scenario cell, 2 Hz camera in the campaign; end-to-end latency (REQ_SYS_001) and whole-stack resources not yet measured.
 

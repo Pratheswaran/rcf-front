@@ -123,3 +123,12 @@ def test_odd_speed_limit_with_hysteresis_and_unavailable_mode():
     assert sm.step(ok, unavailable=True) == UNAVAILABLE        # at once, no debounce
     assert sm.step(ok, unavailable=True) == UNAVAILABLE
     assert [sm.step(ok) for _ in range(3)] == [UNAVAILABLE, UNAVAILABLE, NOMINAL]   # recovery after 3 healthy frames
+
+
+def test_ego_inconsistency_degrades_and_keeps_fallbacks():
+    s = _scene()
+    h = assess({**s, "ego_inconsistent": True})
+    assert h["mode"] == DEGRADED and "ego_inconsistent" in h["reasons"]
+    lost = apply(s, "cam_frame_loss", 1, np.random.default_rng(0))
+    h = assess({**lost, "ego_inconsistent": True})
+    assert h["mode"] == FALLBACK_RADAR and "ego_inconsistent" in h["reasons"]

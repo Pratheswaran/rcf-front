@@ -10,8 +10,8 @@
      - planned
      - total
    * - C
-     - 2
-     - 2
+     - 3
+     - 1
      - 1
      - 0
      - 5
@@ -28,8 +28,8 @@
      - 0
      - 1
    * - all
-     - 11
-     - 4
+     - 12
+     - 3
      - 3
      - 1
      - 19
@@ -106,18 +106,18 @@
      - SG_02
      - Online radar yaw-misalignment estimation
      - :need:`TEST_SYS_007`
-     - dataset
+     - dataset, replay
      - every offset is estimated within 0.3 deg of the injected value (relative to the 0-deg baseline) within 30 s
-     - **partial**: partial (algorithm verified offline in Python on nuScenes-mini; not in the C++ chain)
+     - **partial**: partial (C++ node runs and equals Python on a real drive; injected-offset replay not yet run)
      - -
    * - :need:`REQ_SYS_008`
      - C
      - SG_01
      - Ego-motion consistency monitoring
      - :need:`TEST_SYS_008`
-     - dataset
+     - dataset, replay
      - no condition is flagged unless the speeds differ by more than 0.5 m/s for longer than 1 s, and every such condition is flagged
-     - **partial**: partial (algorithm verified offline in Python on nuScenes-mini; not in the C++ chain, not reported to the safety monitor)
+     - **passed**: passed (C++ chain on replay: 2 s slip reported after 1.19 s, 0.6 s slip correctly not reported, 0 false alarms)
      - -
    * - :need:`REQ_SYS_009`
      - A

@@ -25,7 +25,10 @@
 namespace rcf::monitor {
 
 enum Mode : std::uint8_t { NOMINAL = 0, DEGRADED = 1, FALLBACK_RADAR = 2, FALLBACK_CAMERA = 3, UNAVAILABLE = 4 };
-enum Reason : std::uint8_t { CAM_FEATURELESS = 1, CAM_DARK = 2, CAM_SATURATED = 4, CAM_BLUR = 8, CAM_BLOCKED = 16 };
+enum Reason : std::uint8_t {
+  CAM_FEATURELESS = 1, CAM_DARK = 2, CAM_SATURATED = 4, CAM_BLUR = 8, CAM_BLOCKED = 16,
+  EGO_INCONSISTENT = 32   // radar_health_node: CAN and radar ego speed disagree (REQ_SYS_008, v1.1)
+};
 
 struct Thresholds {            // defaults = provisional values; the node loads the calibrated ones
   double cam_lost_std = 4.0;
@@ -67,7 +70,8 @@ CameraHealth cameraHealth(const std::uint8_t* rgb, int width, int height, const 
 // frozen: the image did not change against the previous frame (camera lost);
 // radar_stream_lost: the radar stream watchdog has fired (radar lost whatever the point count).
 Assessment assess(const std::uint8_t* rgb, int width, int height, int radar_points, const Thresholds& t,
-                  bool frozen = false, bool radar_stream_lost = false, bool blocked = false);
+                  bool frozen = false, bool radar_stream_lost = false, bool blocked = false,
+                  bool ego_inconsistent = false);
 
 // Share of the 8 x 14 tiles that did not change between two block-sum grids of bw x bh blocks (exact integers).
 double stuckShare(const std::vector<std::uint32_t>& now, const std::vector<std::uint32_t>& old, int bw, int bh,
