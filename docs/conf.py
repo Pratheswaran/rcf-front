@@ -9,6 +9,13 @@ exclude_patterns = ["_build", "**/.gitkeep"]
 needs_id_required = True
 needs_id_regex = r"^[A-Z0-9_]{5,}$"
 needs_build_json = True
+needs_types = [   # sphinx-needs defaults plus safety goals (Week 13, HARA)
+    {"directive": "sg", "title": "Safety goal", "prefix": "SG_", "color": "#F4B6B6", "style": "node"},
+    {"directive": "req", "title": "Requirement", "prefix": "R_", "color": "#BFD8D2", "style": "node"},
+    {"directive": "spec", "title": "Specification", "prefix": "S_", "color": "#FEDCD2", "style": "node"},
+    {"directive": "impl", "title": "Implementation", "prefix": "I_", "color": "#DF744A", "style": "node"},
+    {"directive": "test", "title": "Test Case", "prefix": "T_", "color": "#DCB239", "style": "node"},
+]
 needs_fields = {
     "asil": {"description": "ASIL / QM classification", "nullable": True,
              "schema": {"type": "string", "enum": ["QM", "A", "B", "C", "D"]}},

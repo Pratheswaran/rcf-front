@@ -12,6 +12,7 @@ RCF-Front Engineering Documentation
    :maxdepth: 2
    :caption: Safety
 
+   01_safety/hara
    01_safety/sotif_triggering_conditions
 
 .. toctree::

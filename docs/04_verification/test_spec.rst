@@ -211,3 +211,27 @@ Test Specification
    below 0.25 g. Result with ADR-0021: pass-through 80 km/h full braking (FAIL). With ADR-0022: 4 of 4 PASS,
    peak 1.8 m/s2 (pre-braking, pass-through 80 km/h), adjacent-lane runs without any reaction.
    Limits: object level, one road, curved rather than the straight FMVSS track (harder), one run per cell.
+
+.. test:: GPU memory and CPU use of the deployed stack
+   :id: TEST_SYS_014
+   :status: partial (GPU of fusion_trt measured; whole stack and CPU cores not measured)
+   :verifies: REQ_SYS_014
+
+   Run the deployed C++ chain (ego_motion, radar_preproc, safety_monitor, fusion_trt with the fusion and both
+   fallback engines, tracker, AEB) on a replay and in the CARLA pipeline, and record the GPU memory of every process
+   (nvidia-smi) and the CPU cores in use. Pass if the stack uses at most 1.5 GB of GPU memory and 4 CPU cores.
+   Result so far: fusion_trt 402 MiB in the live CARLA pipeline (ADR-0019, fusion engine only); activation memory
+   of the fallback engines 42 MB (radar-only) and 74 MB (camera-only, ADR-0025). Whole-stack GPU memory with all
+   three engines and the CPU cores: not yet measured.
+
+.. test:: Function unavailable outside the ODD and without inputs
+   :id: TEST_SYS_016
+   :status: open (not implemented: no speed limit and no ego-motion watchdog in the monitor yet)
+   :verifies: REQ_SYS_016
+
+   Replay drives with injected faults and drive the CARLA ego above the ODD: ego speed above 70 km/h, ego-motion
+   input stopped for more than 200 ms, camera and radar both stopped for more than 250 ms. Pass if the monitor
+   reports UNAVAILABLE in each case within the stated time and fusion_trt publishes no objects. Status: the
+   both-sensors-lost case maps to UNAVAILABLE in the monitor's mode logic (not yet replayed); the speed limit and
+   the ego-motion watchdog are not implemented. Consequence: the CARLA runs at 80 km/h (ADR-0021, ADR-0022) ran
+   with the function active outside the ODD.

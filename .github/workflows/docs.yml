@@ -29,6 +29,8 @@ jobs:
         run: pip install -r docs/requirements.txt
       - name: Build docs (strict, from scratch)
         run: sphinx-build -E -W --keep-going -b html docs docs/_build/html
+      - name: Traceability gate (every requirement has an ASIL, a safety goal and a test)
+        run: python tools/docs/check_traceability.py docs/_build/html/needs.json
       - uses: actions/upload-pages-artifact@v3
         with:
           path: docs/_build/html
