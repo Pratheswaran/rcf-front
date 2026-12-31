@@ -31,10 +31,22 @@ tools/eval/stream_timing_study.py on nuScenes):
                    of 197,465 gaps above 0.25 s, 0.23 s radar) passes `camera_stream_lost` /
                    `radar_stream_lost` to the state machine, which then enters the fallback at once: the
                    timeout already is the persistence check, debouncing it again doubled the latency
+    blockage       ``TemporalBlockage`` (Week 12, ADR-0023): while the ego moves, a covered lens area stops
+                   changing. A tile (8 x 14 grid) is stuck if its block-grey change against the newest frame
+                   at least `cam_stuck_lag_s` old stays below `cam_stuck_change` and its mean grey lies in
+                   [`cam_info_dark`, `cam_info_bright`] (clipped areas cannot change). The camera is blocked
+                   (reason cam_blocked, DEGRADED) when the share of stuck tiles has been at least
+                   `cam_stuck_share` for `cam_stuck_persist_s` of moving time; released after the same time
+                   below. At or below `cam_stuck_min_speed` the check holds its state (a standing scene does
+                   not change either). Thresholds from tools/eval/temporal_blockage_share.py: 755 trainval
+                   drives (2 Hz) never reached 10 % stuck tiles at change < 0.5 (max 7.1 %); a 50 % blockage
+                   with sensor noise never fell below 15.2 % (nuScenes-mini, 12 Hz). All integer sums,
+                   bit-identical in C++
 """
 from __future__ import annotations
 
 import json
+from collections import deque
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 
@@ -55,6 +67,13 @@ class Thresholds:
     cam_sharpness: float = 150.0        # Laplacian variance (block-averaged) below this: blurred
     radar_lost_points: int = 0          # this many detections or fewer: radar lost
     cam_frozen_change: float = 0.2      # mean |change| of block grey vs previous frame below this: frozen
+    cam_stuck_change: float = 0.5       # tile mean |grey change| over cam_stuck_lag_s below this: stuck
+    cam_stuck_share: float = 0.11       # share of stuck tiles at or above this ...
+    cam_stuck_persist_s: float = 0.5    # ... for this long while moving: camera blocked
+    cam_stuck_lag_s: float = 1.0        # s between the compared frames
+    cam_stuck_min_speed: float = 2.0    # m/s; at or below, the blockage check holds its state
+    cam_info_dark: float = 10.0         # tiles with mean grey outside [dark, bright] cannot show change
+    cam_info_bright: float = 245.0
 
 
 THRESHOLDS_FILE = Path(__file__).with_name("thresholds.json")   # written by tools/eval/calibrate_monitor.py
@@ -96,6 +115,56 @@ class FrameChange:
         self._prev = None
 
 
+def stuck_share(now: np.ndarray, old: np.ndarray, thr: Thresholds, tiles=(8, 14)) -> float:
+    """Share of tiles that did not change between two block-sum grids (exact integer sums; see TemporalBlockage)."""
+    h, w = now.shape
+    th, tw = h // tiles[0], w // tiles[1]
+    d = np.abs(now - old)[:th * tiles[0], :tw * tiles[1]].reshape(tiles[0], th, tiles[1], tw).sum(axis=(1, 3))
+    m = now[:th * tiles[0], :tw * tiles[1]].reshape(tiles[0], th, tiles[1], tw).sum(axis=(1, 3))
+    n = 48 * th * tw                       # block sums are R+G+B over 16 pixels
+    stuck = (d < thr.cam_stuck_change * n) & (m >= thr.cam_info_dark * n) & (m <= thr.cam_info_bright * n)
+    return float(stuck.sum()) / stuck.size
+
+
+class TemporalBlockage:
+    """Covered-lens check across frames (ADR-0023). update(t, image, speed) -> blocked flag."""
+
+    def __init__(self, thr: Thresholds = None):
+        self.thr = thr or DEFAULT_THRESHOLDS
+        self.reset()
+
+    def reset(self) -> None:
+        self._hist = deque()               # (t, block sums)
+        self._since = None                 # moving time the share has been on the other side of the limit
+        self._last_t = None
+        self.blocked = False
+        self.share = float("nan")
+
+    def update(self, t: float, image: np.ndarray = None, speed: float = 0.0, sums: np.ndarray = None) -> bool:
+        thr = self.thr
+        s = block_sums(image) if sums is None else sums
+        if self._hist and self._hist[-1][1].shape != s.shape:
+            self._hist.clear()
+        self._hist.append((t, s))
+        while len(self._hist) >= 2 and t - self._hist[1][0] >= thr.cam_stuck_lag_s:
+            self._hist.popleft()           # keep the newest frame at least lag old, and everything newer
+        dt = 0.0 if self._last_t is None else t - self._last_t
+        self._last_t = t
+        old_t, old = self._hist[0]
+        if speed <= thr.cam_stuck_min_speed or t - old_t < thr.cam_stuck_lag_s:
+            self.share = float("nan")
+            return self.blocked            # cannot judge: hold the state
+        self.share = stuck_share(s, old, thr)
+        over = self.share >= thr.cam_stuck_share
+        if over != self.blocked:
+            self._since = (self._since or 0.0) + dt
+            if self._since >= thr.cam_stuck_persist_s:
+                self.blocked, self._since = over, None
+        else:
+            self._since = None
+        return self.blocked
+
+
 def camera_health(image: np.ndarray, thr: Thresholds = Thresholds(), tiles=(8, 14)) -> dict:
     """image (3, H, W) uint8 -> health metrics."""
     # 4x4 block mean of the channel mean (suppresses pixel noise), from exact integer block sums divided once:
@@ -120,7 +189,8 @@ def assess(sample: dict, thr: Thresholds = None) -> dict:
     """Per-frame health of both sensors and the mode this frame alone would ask for.
 
     Optional sample keys: "frozen" (the image did not change against the previous frame: camera lost) and
-    "radar_stream_lost" (the radar stream watchdog has fired: radar lost whatever the point count)."""
+    "radar_stream_lost" (the radar stream watchdog has fired: radar lost whatever the point count) and
+    "blocked" (TemporalBlockage flag: reason cam_blocked, mode DEGRADED)."""
     thr = thr or DEFAULT_THRESHOLDS
     cam = camera_health(sample["image"], thr) if "image" in sample else None
     rad = radar_health(sample["radar"])
@@ -135,6 +205,8 @@ def assess(sample: dict, thr: Thresholds = None) -> dict:
             reasons.append("cam_saturated")
         if cam["sharpness"] < thr.cam_sharpness:
             reasons.append("cam_blur")
+        if sample.get("blocked", False):
+            reasons.append("cam_blocked")
     radar_lost = rad["points"] <= thr.radar_lost_points or bool(sample.get("radar_stream_lost", False))
     if cam_lost and radar_lost:
         mode = UNAVAILABLE

@@ -80,3 +80,33 @@ def test_stream_watchdog_enters_fallback_at_once():
     assert [sm.step(ok) for _ in range(3)] == [FALLBACK_RADAR, FALLBACK_RADAR, NOMINAL]
     assert sm.step(ok, radar_stream_lost=True) == FALLBACK_CAMERA
     assert assess({**_scene(), "radar_stream_lost": True})["mode"] == FALLBACK_CAMERA
+
+
+def test_temporal_blockage_detects_covered_lens_and_holds_at_standstill():
+    from rcf.monitor import TemporalBlockage, block_sums, stuck_share
+    rng = np.random.default_rng(3)
+    base = _scene()["image"]
+    tb = TemporalBlockage(Thresholds())
+    t, dt = 0.0, 1 / 12
+    for i in range(24):                                   # clean drive: the scene moves 6 px per frame
+        assert tb.update(t, np.roll(base, 6 * i, axis=2), speed=10.0) is False
+        t += dt
+    assert tb.share == 0.0
+    mask = np.zeros((448, 800), bool)
+    mask[:, :400] = True                                  # left half covered by mud (grey 55 + sensor noise)
+    first = None
+    for i in range(24, 60):
+        img = np.roll(base, 6 * i, axis=2).astype(np.float32)
+        img[:, mask] = 55 + rng.normal(0, 2, (3, int(mask.sum())))
+        if tb.update(t, np.clip(img, 0, 255).astype(np.uint8), speed=10.0) and first is None:
+            first = t - 24 * dt
+        t += dt
+    assert first is not None and 1.0 <= first <= 1.75     # needs the 1 s lag + 0.5 s persistence
+    assert 0.45 <= tb.share <= 0.55
+    assert tb.update(t, np.roll(base, 0, axis=2), speed=0.0) is True       # standstill: state held
+    assert assess({**_scene(), "blocked": True})["reasons"] == ["cam_blocked"]
+    assert assess({**_scene(), "blocked": True})["mode"] == DEGRADED
+    s = block_sums(base)
+    assert stuck_share(s, s, Thresholds()) == 1.0         # identical textured frames: every tile stuck
+    white = block_sums(np.full((3, 448, 800), 255, np.uint8))
+    assert stuck_share(white, white, Thresholds()) == 0.0  # clipped white cannot show change: not counted

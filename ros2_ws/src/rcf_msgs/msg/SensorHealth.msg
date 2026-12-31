@@ -11,6 +11,7 @@ uint8 REASON_CAM_FEATURELESS = 1
 uint8 REASON_CAM_DARK = 2
 uint8 REASON_CAM_SATURATED = 4
 uint8 REASON_CAM_BLUR = 8
+uint8 REASON_CAM_BLOCKED = 16        # temporal check: lens area stopped changing while moving (ADR-0023)
 
 uint8 SOURCE_FRAME = 0
 uint8 SOURCE_WATCHDOG = 1
@@ -33,4 +34,6 @@ bool camera_stream_lost            # camera watchdog: no frame for camera_timeou
 bool radar_stream_lost             # radar watchdog: no raw scan for radar_timeout_s (fallback entered at once)
 bool camera_frozen                 # image did not change against the previous frame (counts as camera lost)
 float64 cam_change                 # mean |change| of block grey vs previous frame [grey levels]; inf if none
+float64 cam_stuck_share            # share of tiles unchanged over cam_stuck_lag_s; NaN if not judged (standstill)
+float64 ego_speed                  # m/s from /ego/twist used by the blockage check (NaN in watchdog messages)
 float32 processing_ms

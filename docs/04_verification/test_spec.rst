@@ -147,7 +147,7 @@ Test Specification
 
 .. test:: Degradation reported within 300 ms (fault-injected replay)
    :id: TEST_SYS_002
-   :status: failed (6 of 7 fault cases within 300 ms; a 50 % lens blockage is not detected)
+   :status: failed (6 of 7 fault cases within 300 ms; a 50 % lens blockage is detected after 1.4 s)
    :verifies: REQ_SYS_002
 
    Write copies of scene-0061 with one fault switched on for 3 s (``tools/replay/inject_faults.py``:
@@ -159,7 +159,10 @@ Test Specification
    Result: black 142 ms, blur 42 ms, glare 43 ms, camera stream stop 215 ms, frozen image 143 ms, radar
    stream stop 177 ms; **50 % blockage not detected** (needs a check across frames); clean drive 0 false
    alarms; C++ = Python 7 of 7. The first campaign met 3 of 7; the fixes and the evidence behind their
-   thresholds are in the Week 11 report and ADR-0013.
+   thresholds are in the Week 11 report and ADR-0013. With the temporal blockage check (ADR-0023): 50 %
+   blockage detected as DEGRADED after 1,396 ms (300 ms not met: 1 s of history + 0.5 s persistence), the
+   other six unchanged (42-214 ms), 0 false alarms, C++ = Python 7 of 7; clean trainval drives: 0 blockage
+   alarms in 202 min of moving keyframes.
 
 .. test:: Degraded mode limits the AEB demo to warnings
    :id: TEST_SYS_015

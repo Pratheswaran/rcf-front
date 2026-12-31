@@ -21,7 +21,7 @@ times. Rates are those of the nuScenes recordings used for replay.
      - wheel speeds (rpm, FL FR RL RR), IMU yaw rate (rad/s), steering-wheel angle (rad)
    * - ``/ego/twist``
      - geometry_msgs/TwistWithCovarianceStamped
-     - ego_motion -> radar_preproc (later tracker, AEB)
+     - ego_motion -> radar_preproc, tracker, AEB, safety_monitor (speed for the blockage check, ADR-0023)
      - per CAN measurement (~100 Hz)
      - speed (m/s, linear.x) and yaw rate (rad/s, angular.z) with variances; 20 ms reorder delay
    * - ``/radar/front/points``
@@ -73,7 +73,8 @@ times. Rates are those of the nuScenes recordings used for replay.
      - safety monitor -> AEB demo, diagnostics, replay check
      - per image, plus watchdog steps
      - active and single-frame mode, camera / radar lost, reasons, six camera metrics, frame change, radar
-       point count, stream watchdog and frozen flags, processing time
+       point count, stream watchdog and frozen flags, share of stuck tiles and the ego speed used by the
+       temporal blockage check (reason bit 16 cam_blocked, ADR-0023), processing time
    * - ``/safety/degraded``
      - std_msgs/Bool
      - safety monitor -> AEB demo

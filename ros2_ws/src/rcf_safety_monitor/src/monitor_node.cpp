@@ -4,6 +4,8 @@
 //                                              freedom from interference with the monitored chain)
 //             /radar/front/features            sensor_msgs/PointCloud2 from radar_preproc (one per image, image stamp)
 //             /radar/front/points              raw radar scans: arrival only (radar stream watchdog)
+//             /ego/twist                       geometry_msgs/TwistWithCovarianceStamped: speed for the blockage
+//                                              check (ADR-0023; latest value at processing time, published)
 // Publishes   /safety/health                   rcf_msgs/SensorHealth per frame (and per watchdog period)
 //             /safety/degraded                 std_msgs/Bool, true whenever the active mode is not NOMINAL
 //                                              (AEB demo: new escalations capped at FCW, REQ_SYS_015)
@@ -22,6 +24,7 @@
 #include <rclcpp/rclcpp.hpp>
 
 #include <diagnostic_msgs/msg/diagnostic_array.hpp>
+#include <geometry_msgs/msg/twist_with_covariance_stamped.hpp>
 #include <rcf_msgs/msg/sensor_health.hpp>
 #include <sensor_msgs/msg/compressed_image.hpp>
 #include <sensor_msgs/msg/point_cloud2.hpp>
@@ -67,6 +70,14 @@ class MonitorNode : public rclcpp::Node {
     sm_ = mon::ModeStateMachine(static_cast<int>(declare_parameter("enter_frames", static_cast<int64_t>(2))),
                                 static_cast<int>(declare_parameter("exit_frames", static_cast<int64_t>(5))));
     thr_.cam_frozen_change = declare_parameter("cam_frozen_change", thr_.cam_frozen_change);
+    thr_.cam_stuck_change = declare_parameter("cam_stuck_change", thr_.cam_stuck_change);
+    thr_.cam_stuck_share = declare_parameter("cam_stuck_share", thr_.cam_stuck_share);
+    thr_.cam_stuck_persist_s = declare_parameter("cam_stuck_persist_s", thr_.cam_stuck_persist_s);
+    thr_.cam_stuck_lag_s = declare_parameter("cam_stuck_lag_s", thr_.cam_stuck_lag_s);
+    thr_.cam_stuck_min_speed = declare_parameter("cam_stuck_min_speed", thr_.cam_stuck_min_speed);
+    thr_.cam_info_dark = declare_parameter("cam_info_dark", thr_.cam_info_dark);
+    thr_.cam_info_bright = declare_parameter("cam_info_bright", thr_.cam_info_bright);
+    tb_ = mon::TemporalBlockage(thr_);
     radar_wait_s_ = declare_parameter("radar_wait_s", 0.2);
     camera_timeout_s_ = declare_parameter("camera_timeout_s", 0.25);
     radar_timeout_s_ = declare_parameter("radar_timeout_s", 0.25);
@@ -90,6 +101,9 @@ class MonitorNode : public rclcpp::Node {
           last_scan_ = Clock::now();
           radar_stream_lost_ = false;
         });
+    twist_sub_ = create_subscription<geometry_msgs::msg::TwistWithCovarianceStamped>(
+        "/ego/twist", rclcpp::QoS(50),
+        [this](geometry_msgs::msg::TwistWithCovarianceStamped::ConstSharedPtr m) { speed_ = m->twist.twist.linear.x; });
     timer_ = create_wall_timer(std::chrono::milliseconds(20), [this] {
       tryProcess(true);
       radarWatchdog();
@@ -105,10 +119,10 @@ class MonitorNode : public rclcpp::Node {
     if (proc_ms_.empty()) return;
     std::sort(proc_ms_.begin(), proc_ms_.end());
     const auto q = [this](double f) { return proc_ms_[static_cast<size_t>(f * static_cast<double>(proc_ms_.size() - 1))]; };
-    std::printf("safety_monitor: %zu frames (%zu without radar features, %zu frozen), %zu camera / %zu radar watchdog steps; active modes "
+    std::printf("safety_monitor: %zu frames (%zu without radar features, %zu frozen, %zu blocked), %zu camera / %zu radar watchdog steps; active modes "
                 "NOMINAL %zu, DEGRADED %zu, FALLBACK_RADAR %zu, FALLBACK_CAMERA %zu, UNAVAILABLE %zu; "
                 "processing median %.2f ms / p99 %.2f ms\n",
-                proc_ms_.size(), no_radar_, frozen_, watchdog_steps_, radar_watchdog_steps_, per_mode_[0], per_mode_[1], per_mode_[2], per_mode_[3],
+                proc_ms_.size(), no_radar_, frozen_, blocked_, watchdog_steps_, radar_watchdog_steps_, per_mode_[0], per_mode_[1], per_mode_[2], per_mode_[3],
                 per_mode_[4], q(0.5), q(0.99));
     std::fflush(stdout);
   }
@@ -144,13 +158,18 @@ class MonitorNode : public rclcpp::Node {
     mon::Assessment a{};
     double change = std::numeric_limits<double>::infinity();
     bool frozen = false;
+    const double t_s = static_cast<double>(static_cast<std::int64_t>(img.header.stamp.sec) * 1000000000LL +
+                                           static_cast<std::int64_t>(img.header.stamp.nanosec)) * 1e-9;
+    const double speed = speed_;
     try {
       const auto full = jpeg_.decode(img.data.data(), img.data.size());
       const auto small = rcf_fusion_trt::resizeBilinearAA(full, kW, kH);
       change = fc_.update(small.rgb.data(), kW, kH);
       frozen = change < thr_.cam_frozen_change;
       frozen_ += frozen;
-      a = mon::assess(small.rgb.data(), kW, kH, radar_points, thr_, frozen, radar_stream_lost_);
+      const bool blocked = tb_.update(t_s, small.rgb.data(), kW, kH, speed);
+      blocked_ += blocked;
+      a = mon::assess(small.rgb.data(), kW, kH, radar_points, thr_, frozen, radar_stream_lost_, blocked);
     } catch (const std::exception& e) {   // corrupt frame = no usable image
       RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 2000, "undecodable camera frame: %s", e.what());
       fc_.reset();
@@ -160,7 +179,8 @@ class MonitorNode : public rclcpp::Node {
     const double ms = std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
     proc_ms_.push_back(ms);
     last_ = a;
-    publish(img.header.stamp, rcf_msgs::msg::SensorHealth::SOURCE_FRAME, active, a, ms, false, frozen, change);
+    publish(img.header.stamp, rcf_msgs::msg::SensorHealth::SOURCE_FRAME, active, a, ms, false, frozen, change,
+            tb_.share(), speed);
   }
 
   // Raw radar scans stopped: radar lost at once (published now, not at the next camera frame)
@@ -199,7 +219,9 @@ class MonitorNode : public rclcpp::Node {
   }
 
   void publish(const builtin_interfaces::msg::Time& stamp, std::uint8_t source, mon::Mode active,
-               const mon::Assessment& a, double ms, bool camera_stream_lost, bool frozen, double change) {
+               const mon::Assessment& a, double ms, bool camera_stream_lost, bool frozen, double change,
+               double stuck_share = std::numeric_limits<double>::quiet_NaN(),
+               double speed = std::numeric_limits<double>::quiet_NaN()) {
     rcf_msgs::msg::SensorHealth h;
     h.header.stamp = stamp;
     h.header.frame_id = "base_link";
@@ -220,6 +242,8 @@ class MonitorNode : public rclcpp::Node {
     h.radar_stream_lost = radar_stream_lost_;
     h.camera_frozen = frozen;
     h.cam_change = change;
+    h.cam_stuck_share = stuck_share;
+    h.ego_speed = speed;
     h.processing_ms = static_cast<float>(ms);
     health_pub_->publish(h);
 
@@ -254,6 +278,7 @@ class MonitorNode : public rclcpp::Node {
     kv("cam_std", std::to_string(a.camera.std));
     kv("cam_sharpness", std::to_string(a.camera.sharpness));
     kv("radar_points", std::to_string(a.radar_points));
+    kv("cam_stuck_share", std::to_string(stuck_share));
     da.status.push_back(s);
     diag_pub_->publish(da);
   }
@@ -262,6 +287,8 @@ class MonitorNode : public rclcpp::Node {
   mon::ModeStateMachine sm_;
   double radar_wait_s_ = 0.2, camera_timeout_s_ = 0.25, radar_timeout_s_ = 0.25;
   mon::FrameChange fc_;
+  mon::TemporalBlockage tb_;
+  double speed_ = 0.0;
   mon::Assessment last_{};
   bool radar_stream_lost_ = false;
   Clock::time_point last_scan_{};
@@ -271,13 +298,14 @@ class MonitorNode : public rclcpp::Node {
   Clock::time_point last_image_{}, last_watchdog_{};
   mon::Mode last_active_ = mon::NOMINAL;
   std::vector<double> proc_ms_;
-  std::size_t no_radar_ = 0, watchdog_steps_ = 0, radar_watchdog_steps_ = 0, frozen_ = 0;
+  std::size_t no_radar_ = 0, watchdog_steps_ = 0, radar_watchdog_steps_ = 0, frozen_ = 0, blocked_ = 0;
   std::array<std::size_t, 5> per_mode_{};
   rclcpp::Publisher<rcf_msgs::msg::SensorHealth>::SharedPtr health_pub_;
   rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr degraded_pub_;
   rclcpp::Publisher<diagnostic_msgs::msg::DiagnosticArray>::SharedPtr diag_pub_;
   rclcpp::Subscription<CompressedImage>::SharedPtr img_sub_;
   rclcpp::Subscription<PointCloud2>::SharedPtr radar_sub_, scan_sub_;
+  rclcpp::Subscription<geometry_msgs::msg::TwistWithCovarianceStamped>::SharedPtr twist_sub_;
   rclcpp::TimerBase::SharedPtr timer_;
 };
 

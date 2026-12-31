@@ -88,8 +88,66 @@ CameraHealth cameraHealth(const std::uint8_t* rgb, int width, int height, const 
   return c;
 }
 
+double stuckShare(const std::vector<std::uint32_t>& now, const std::vector<std::uint32_t>& old, int bw, int bh,
+                  const Thresholds& t) {
+  constexpr int kTy = 8, kTx = 14;
+  const int th = bh / kTy, tw = bw / kTx;
+  const double n = 48.0 * th * tw;   // block sums are R+G+B over 16 pixels
+  int stuck = 0;
+  for (int ty = 0; ty < kTy; ++ty) {
+    for (int tx = 0; tx < kTx; ++tx) {
+      std::int64_t d = 0, m = 0;
+      for (int y = ty * th; y < (ty + 1) * th; ++y) {
+        for (int x = tx * tw; x < (tx + 1) * tw; ++x) {
+          const std::size_t i = static_cast<std::size_t>(y) * static_cast<std::size_t>(bw) + static_cast<std::size_t>(x);
+          d += now[i] > old[i] ? static_cast<std::int64_t>(now[i] - old[i]) : static_cast<std::int64_t>(old[i] - now[i]);
+          m += now[i];
+        }
+      }
+      const double dd = static_cast<double>(d), mm = static_cast<double>(m);
+      stuck += (dd < t.cam_stuck_change * n && mm >= t.cam_info_dark * n && mm <= t.cam_info_bright * n) ? 1 : 0;
+    }
+  }
+  return static_cast<double>(stuck) / static_cast<double>(kTy * kTx);
+}
+
+void TemporalBlockage::reset() {
+  hist_.clear();
+  has_since_ = has_last_ = blocked_ = false;
+  since_ = last_t_ = 0.0;
+  share_ = std::numeric_limits<double>::quiet_NaN();
+}
+
+bool TemporalBlockage::update(double t, const std::uint8_t* rgb, int width, int height, double speed) {
+  std::vector<std::uint32_t> s = blockSums(rgb, width, height);
+  if (!hist_.empty() && hist_.back().second.size() != s.size()) hist_.clear();
+  hist_.emplace_back(t, std::move(s));
+  while (hist_.size() >= 2 && t - hist_[1].first >= t_.cam_stuck_lag_s) hist_.pop_front();
+  const double dt = has_last_ ? t - last_t_ : 0.0;
+  last_t_ = t;
+  has_last_ = true;
+  const double old_t = hist_.front().first;
+  if (speed <= t_.cam_stuck_min_speed || t - old_t < t_.cam_stuck_lag_s) {
+    share_ = std::numeric_limits<double>::quiet_NaN();
+    return blocked_;   // cannot judge: hold the state
+  }
+  share_ = stuckShare(hist_.back().second, hist_.front().second, (width / 4), (height / 4), t_);
+  const bool over = share_ >= t_.cam_stuck_share;
+  if (over != blocked_) {
+    since_ = (has_since_ ? since_ : 0.0) + dt;
+    has_since_ = true;
+    if (since_ >= t_.cam_stuck_persist_s) {
+      blocked_ = over;
+      has_since_ = false;
+    }
+  } else {
+    has_since_ = false;
+  }
+  return blocked_;
+}
+
 Assessment assess(const std::uint8_t* rgb, int width, int height, int radar_points, const Thresholds& t,
-                  bool frozen, bool radar_stream_lost) {
+                  bool frozen, bool radar_stream_lost, bool blocked) {
   Assessment a{};
   a.radar_points = radar_points;
   a.camera_lost = true;
@@ -102,6 +160,7 @@ Assessment assess(const std::uint8_t* rgb, int width, int height, int radar_poin
     if (a.camera.dark_frac > t.cam_dark_frac) a.reasons |= CAM_DARK;
     if (a.camera.saturated_frac > t.cam_saturated_frac) a.reasons |= CAM_SATURATED;
     if (a.camera.sharpness < t.cam_sharpness) a.reasons |= CAM_BLUR;
+    if (blocked) a.reasons |= CAM_BLOCKED;
   }
   a.radar_lost = radar_points <= t.radar_lost_points || radar_stream_lost;
   if (a.camera_lost && a.radar_lost) a.mode = UNAVAILABLE;

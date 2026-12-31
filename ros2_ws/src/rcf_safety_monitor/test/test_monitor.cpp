@@ -195,3 +195,27 @@ TEST(Monitor, StreamWatchdogEntersFallbackAtOnce) {
   const auto img = makePattern(0);
   EXPECT_TRUE(assess(img.data(), W, H, 50, Thresholds{}, false, /*radar_stream_lost=*/true).radar_lost);
 }
+
+TEST(Monitor, TemporalBlockageMatchesPython) {
+  // expected from rcf.monitor.TemporalBlockage on the same patterns, times and speeds (exact integer sums both sides)
+  struct Step { double t; int pid; double speed; double share; bool blocked; };
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  const Step seq[] = {{0.00, 1, 10, nan, false}, {0.25, 2, 10, nan, false}, {0.50, 1, 10, nan, false},
+                      {0.75, 2, 10, nan, false}, {1.00, 1, 10, 1.0, false}, {1.25, 2, 10, 1.0, true},
+                      {1.50, 9, 10, 0.0, true}, {1.75, 9, 10, 0.0, false}, {2.00, 9, 10, 0.0, false},
+                      {2.25, 9, 10, 0.0, false}, {2.50, 9, 10, 0.7857142857142857, false},
+                      {2.75, 9, 10, 0.7857142857142857, true}, {3.00, 9, 0.0, nan, true},
+                      {3.25, 9, 10, 0.7857142857142857, true}, {3.50, 1, 10, 0.0, true},
+                      {3.75, 2, 10, 0.0, false}, {4.00, 1, 10, 0.0, false}, {4.25, 2, 10, 0.0, false},
+                      {4.50, 1, 10, 1.0, false}};
+  TemporalBlockage tb;
+  for (const auto& s : seq) {
+    const auto img = makePattern(s.pid);
+    EXPECT_EQ(tb.update(s.t, img.data(), W, H, s.speed), s.blocked) << "t " << s.t;
+    if (std::isnan(s.share)) EXPECT_TRUE(std::isnan(tb.share())) << "t " << s.t;
+    else EXPECT_EQ(tb.share(), s.share) << "t " << s.t;
+  }
+  const auto img = makePattern(1);
+  EXPECT_EQ(assess(img.data(), W, H, 50, Thresholds{}, false, false, /*blocked=*/true).reasons, CAM_BLOCKED);
+  EXPECT_EQ(assess(img.data(), W, H, 50, Thresholds{}, false, false, true).mode, DEGRADED);
+}

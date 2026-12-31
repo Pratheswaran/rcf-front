@@ -39,14 +39,14 @@ from sensor_msgs.msg import CompressedImage
 from rcf_msgs.msg import SensorHealth
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "perception"))
-from rcf.monitor import FrameChange, ModeStateMachine, assess, load_thresholds  # noqa: E402
+from rcf.monitor import FrameChange, ModeStateMachine, TemporalBlockage, assess, load_thresholds  # noqa: E402
 
 W, H = 800, 448
 REQ_LATENCY_MS = 300.0
 MODES = ("NOMINAL", "DEGRADED", "FALLBACK_RADAR", "FALLBACK_CAMERA", "UNAVAILABLE")
 COLORS = {"NOMINAL": "#3a9a5b", "DEGRADED": "#e3b23c", "FALLBACK_RADAR": "#d9822b",
           "FALLBACK_CAMERA": "#8e5bb5", "UNAVAILABLE": "#c0392b"}
-REASONS = {1: "cam_featureless", 2: "cam_dark", 4: "cam_saturated", 8: "cam_blur"}
+REASONS = {1: "cam_featureless", 2: "cam_dark", 4: "cam_saturated", 8: "cam_blur", 16: "cam_blocked"}
 METRICS = {"std": "cam_std", "mean": "cam_mean", "dark_frac": "cam_dark_frac",
            "saturated_frac": "cam_saturated_frac", "featureless_frac": "cam_featureless_frac",
            "sharpness": "cam_sharpness"}
@@ -162,7 +162,8 @@ def main() -> None:
 
     sm = ModeStateMachine()
     fc = FrameChange()
-    n_frozen = 0
+    tb = TemporalBlockage(thr)   # fed the speed the node used (published in ego_speed)
+    n_frozen = n_blocked = 0
     worst = {k: 0.0 for k in METRICS}
     flag_fail = mode_fail = 0
     first_fail, rows, bar = None, [], []
@@ -186,8 +187,11 @@ def main() -> None:
         change = fc.update(img)
         frozen = change < thr.cam_frozen_change
         n_frozen += frozen
+        blocked = tb.update(s * 1e-9, img, float(m.ego_speed))
+        n_blocked += blocked
+        share_ok = (np.isnan(tb.share) and np.isnan(m.cam_stuck_share)) or tb.share == m.cam_stuck_share
         ref = assess({"image": img, "radar": np.zeros((max(m.radar_points, 0), 1)), "frozen": frozen,
-                      "radar_stream_lost": bool(m.radar_stream_lost)}, thr)
+                      "radar_stream_lost": bool(m.radar_stream_lost), "blocked": blocked}, thr)
         ref_mode = sm.step(ref, radar_stream_lost=bool(m.radar_stream_lost))
         node_vals = {k: float(getattr(m, f)) for k, f in METRICS.items()}
         for k in METRICS:
@@ -196,7 +200,8 @@ def main() -> None:
         node_reasons = sorted(v for b, v in REASONS.items() if m.reasons & b)
         flags_ok = (m.camera_lost == ref["camera_lost"] and m.radar_lost == ref["radar_lost"]
                     and node_reasons == sorted(ref["reasons"]) and MODES[m.frame_mode] == ref["mode"]
-                    and m.camera_frozen == frozen and (m.cam_change == change))   # exact: integer sums both sides
+                    and m.camera_frozen == frozen and (m.cam_change == change)    # exact: integer sums both sides
+                    and share_ok)
         mode_ok = MODES[m.mode] == ref_mode
         flag_fail += not flags_ok
         mode_fail += not mode_ok
@@ -204,7 +209,8 @@ def main() -> None:
             first_fail = (s, MODES[m.frame_mode], ref["mode"], MODES[m.mode], ref_mode, node_reasons, ref["reasons"])
         rows.append({"t": (s - t0) * 1e-9, "node": node_vals, "node_mode": MODES[m.mode],
                      "frame_mode": MODES[m.frame_mode], "reasons": node_reasons,
-                     "radar_points": int(m.radar_points), "ms": float(m.processing_ms)})
+                     "radar_points": int(m.radar_points), "ms": float(m.processing_ms),
+                     "stuck_share": float(m.cam_stuck_share), "ego_speed": float(m.ego_speed)})
         bar.append((drive_t(arrival), MODES[m.mode]))
     bar.sort()
 
@@ -218,8 +224,8 @@ def main() -> None:
     false_alarms = sum(r["node_mode"] != "NOMINAL" for r in rows if args.startup <= r["t"] < t_on)
     print(f"camera metrics, worst relative error (tol {args.tol:g}): "
           + ", ".join(f"{k} {v:.2e}" for k, v in worst.items()))
-    print(f"per-step flags (camera_lost, radar_lost, reasons, frame mode, frozen, frame change): "
-          f"{len(events) - flag_fail}/{len(events)} identical; frozen frames {n_frozen}")
+    print(f"per-step flags (camera_lost, radar_lost, reasons, frame mode, frozen, frame change, stuck share): "
+          f"{len(events) - flag_fail}/{len(events)} identical; frozen frames {n_frozen}, blocked frames {n_blocked}")
     print(f"active mode after debouncing (frames + watchdog steps): {len(events) - mode_fail}/{len(events)} identical")
     if first_fail:
         print(f"  first mismatch at stamp {first_fail[0]}: frame mode node {first_fail[1]} / python {first_fail[2]}, "
@@ -269,6 +275,7 @@ def main() -> None:
         "worst_rel_error": worst, "tol": args.tol, "flag_mismatches": flag_fail, "mode_mismatches": mode_fail,
         "active_modes": dict(active), "frame_modes": dict(per_frame), "reasons": dict(reasons),
         "false_alarms": false_alarms, "frames_without_radar": no_radar, "frozen_frames": n_frozen,
+        "blocked_frames": n_blocked,
         "camera_watchdog_steps": n_cam_wd,
         "ms_median": float(np.median(ms)), "ms_p99": float(np.percentile(ms, 99)),
         "equivalent": bool(equivalent), "pass": bool(status), "fault": result, "bar": bar, "series": rows}, indent=1))

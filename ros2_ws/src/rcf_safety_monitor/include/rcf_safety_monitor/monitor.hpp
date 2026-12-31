@@ -12,16 +12,20 @@
 // Across frames and streams (after the Step 65 fault campaign): FrameChange flags a frozen image (mean block-grey
 // change below cam_frozen_change counts as a lost camera frame); a stream watchdog in the node passes
 // camera_stream_lost / radar_stream_lost, which enter the fallback at once (the timeout is the persistence check).
+// TemporalBlockage (ADR-0023): share of tiles that stopped changing over cam_stuck_lag_s while moving -> reason
+// CAM_BLOCKED (DEGRADED); see rcf.monitor for the rule and the evidence behind the thresholds.
 #pragma once
 
 #include <cstdint>
+#include <deque>
 #include <limits>
+#include <utility>
 #include <vector>
 
 namespace rcf::monitor {
 
 enum Mode : std::uint8_t { NOMINAL = 0, DEGRADED = 1, FALLBACK_RADAR = 2, FALLBACK_CAMERA = 3, UNAVAILABLE = 4 };
-enum Reason : std::uint8_t { CAM_FEATURELESS = 1, CAM_DARK = 2, CAM_SATURATED = 4, CAM_BLUR = 8 };
+enum Reason : std::uint8_t { CAM_FEATURELESS = 1, CAM_DARK = 2, CAM_SATURATED = 4, CAM_BLUR = 8, CAM_BLOCKED = 16 };
 
 struct Thresholds {            // defaults = provisional values; the node loads the calibrated ones
   double cam_lost_std = 4.0;
@@ -32,6 +36,13 @@ struct Thresholds {            // defaults = provisional values; the node loads 
   double cam_sharpness = 150.0;
   int radar_lost_points = 0;
   double cam_frozen_change = 0.2;   // mean |change| of block grey vs previous frame below this: frozen
+  double cam_stuck_change = 0.5;    // tile mean |grey change| over cam_stuck_lag_s below this: stuck
+  double cam_stuck_share = 0.11;    // share of stuck tiles at or above this ...
+  double cam_stuck_persist_s = 0.5; // ... for this long while moving: camera blocked
+  double cam_stuck_lag_s = 1.0;     // s between the compared frames
+  double cam_stuck_min_speed = 2.0; // m/s; at or below, the blockage check holds its state
+  double cam_info_dark = 10.0;      // tiles with mean grey outside [dark, bright] cannot show change
+  double cam_info_bright = 245.0;
 };
 
 struct CameraHealth {
@@ -53,7 +64,29 @@ CameraHealth cameraHealth(const std::uint8_t* rgb, int width, int height, const 
 // frozen: the image did not change against the previous frame (camera lost);
 // radar_stream_lost: the radar stream watchdog has fired (radar lost whatever the point count).
 Assessment assess(const std::uint8_t* rgb, int width, int height, int radar_points, const Thresholds& t,
-                  bool frozen = false, bool radar_stream_lost = false);
+                  bool frozen = false, bool radar_stream_lost = false, bool blocked = false);
+
+// Share of the 8 x 14 tiles that did not change between two block-sum grids of bw x bh blocks (exact integers).
+double stuckShare(const std::vector<std::uint32_t>& now, const std::vector<std::uint32_t>& old, int bw, int bh,
+                  const Thresholds& t);
+
+// Covered-lens check across frames (bit-identical to rcf.monitor.TemporalBlockage). share() is NaN when the
+// frame could not be judged (standstill, or less than cam_stuck_lag_s of history).
+class TemporalBlockage {
+ public:
+  explicit TemporalBlockage(const Thresholds& t = Thresholds{}) : t_(t) {}
+  bool update(double t, const std::uint8_t* rgb, int width, int height, double speed);
+  bool blocked() const { return blocked_; }
+  double share() const { return share_; }
+  void reset();
+
+ private:
+  Thresholds t_;
+  std::deque<std::pair<double, std::vector<std::uint32_t>>> hist_;
+  double since_ = 0.0, last_t_ = 0.0;
+  bool has_since_ = false, has_last_ = false, blocked_ = false;
+  double share_ = std::numeric_limits<double>::quiet_NaN();
+};
 
 // Mean absolute change of the block-grey grid against the previous frame [grey levels], from exact integer
 // sums (bit-identical to rcf.monitor.FrameChange). Infinity for the first frame and after reset().
