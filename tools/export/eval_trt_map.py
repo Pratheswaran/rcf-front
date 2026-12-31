@@ -5,7 +5,8 @@ test is detection quality: REQ_SYS_003 allows at most 1.0 mAP point loss versus 
 Runs the frozen model (PyTorch FP32 on the GPU) and every --engine on the same validation keyframes
 (every --stride-th; 10 -> ~602 frames, the robustness-matrix selection rule; 1 -> full val) and
 evaluates all of them with rcf.eval.detection.evaluate (same matching as every earlier report).
-Writes docs/06_model/trt_<version>_map.json.
+Writes docs/06_model/trt_<version>_map.json. --model radar / camera evaluates the single-sensor fallback
+models (Step 76, REQ_SYS_017) against their own PyTorch checkpoint; each engine gets only its own inputs.
 
 Example (inside the dev container, with --gpus all):
     python tools/export/eval_trt_map.py --engine fp32=checkpoints/engines/rcf_fusion_v0.2_fp32.plan \
@@ -31,7 +32,9 @@ from rcf.data.sample_cache import iter_shard, list_shards  # noqa: E402
 from rcf.eval.detection import evaluate  # noqa: E402
 from rcf.export.deploy_model import MAX_POINTS  # noqa: E402
 from rcf.models.centerpoint_head import decode  # noqa: E402
+from rcf.models.camera_lss import CameraLSS  # noqa: E402
 from rcf.models.fusion import FusionBEV  # noqa: E402
+from rcf.models.radar_baseline import RadarBaseline  # noqa: E402
 from rcf.train.cache_dataset import collate, record_to_sample  # noqa: E402
 from verify_trt import TrtRunner, deploy_inputs  # noqa: E402
 
@@ -41,6 +44,7 @@ MAX_LOSS_POINTS = 1.0  # REQ_SYS_003
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--engine", action="append", required=True, help="tag=path, repeatable")
+    ap.add_argument("--model", choices=("fusion", "radar", "camera"), default="fusion")
     ap.add_argument("--checkpoint", default="checkpoints/frozen/rcf_fusion_v0.2.pt")
     ap.add_argument("--version", default="v0.2")
     ap.add_argument("--cache", default="/datasets/cache/nuscenes_front_trainval_v1")
@@ -50,11 +54,19 @@ def main() -> None:
     engines = dict(e.split("=", 1) for e in args.engine)
 
     ckpt = torch.load(args.checkpoint, map_location="cpu", weights_only=False)
-    model = FusionBEV(num_classes=len(CLASS_GROUPS), pretrained=False,
-                      gate=bool(ckpt.get("args", {}).get("gate", False)))
+    if args.model == "fusion":
+        model = FusionBEV(num_classes=len(CLASS_GROUPS), pretrained=False,
+                          gate=bool(ckpt.get("args", {}).get("gate", False)))
+    elif args.model == "radar":
+        model = RadarBaseline(num_classes=len(CLASS_GROUPS))
+    else:
+        model = CameraLSS(num_classes=len(CLASS_GROUPS), pretrained=False)
     model.load_state_dict(ckpt["model"])
     model = model.cuda().eval()
     runners = {tag: TrtRunner(Path(p)) for tag, p in engines.items()}
+    for tag, r in runners.items():
+        print(f"engine {tag}: inputs {[n for n in r.bufs if n not in ('heatmap', 'regression')]}, "
+              f"activation memory {r.device_memory_bytes() / 1e6:.0f} MB")
 
     preds = {"pytorch_fp32": [], **{t: [] for t in runners}}
     gts, labels = [], []
@@ -69,20 +81,22 @@ def main() -> None:
             batch = collate([s])
             gts.append(s["gt_boxes"])
             labels.append(s["gt_labels"])
+            keys = {"fusion": ("image", "cam_intrinsic", "ego_from_cam", "points", "point_mask"),
+                    "radar": ("points", "point_mask"), "camera": ("image", "cam_intrinsic", "ego_from_cam")}[args.model]
             with torch.no_grad():
-                x = [batch[k].cuda() for k in ("image", "cam_intrinsic", "ego_from_cam", "points", "point_mask")]
-                hm, reg, _ = model(*x)
+                hm, reg = model(*[batch[k].cuda() for k in keys])[:2]
             preds["pytorch_fp32"].append(np.asarray(decode(hm.float().cpu(), reg.float().cpu(), model.grid)[0], np.float32))
             inp = deploy_inputs(batch, MAX_POINTS)
             for tag, r in runners.items():
-                r.set_inputs(inp)
+                r.set_inputs({k: v for k, v in inp.items() if k in r.bufs})
                 r.run()
                 d = decode(r.bufs["heatmap"].float().cpu(), r.bufs["regression"].float().cpu(), model.grid)[0]
                 preds[tag].append(np.asarray(d, np.float32))
             if len(gts) % 100 == 0:
                 print(f"  {len(gts)} frames ({time.time() - t0:.0f} s)", flush=True)
 
-    res = {"version": args.version, "frames": len(gts), "stride": args.stride,
+    res = {"version": args.version, "model": args.model, "frames": len(gts), "stride": args.stride,
+           "activation_memory_mb": {t: r.device_memory_bytes() / 1e6 for t, r in runners.items()},
            "requirement": f"REQ_SYS_003: mAP loss <= {MAX_LOSS_POINTS} point vs FP32", "results": {}}
     ref = None
     print(f"\nmAP on {len(gts)} validation keyframes (every {args.stride}th):")

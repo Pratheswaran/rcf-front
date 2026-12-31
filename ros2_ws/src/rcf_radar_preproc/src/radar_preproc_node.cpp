@@ -13,6 +13,9 @@
 //             reference = scan (legacy, Week 8):
 //               /radar/front/accumulated sensor_msgs/PointCloud2 (base_link at the newest scan's time;
 //                                       fields x, y, z, rcs, vx, vy, age)
+// Camera silent (Step 76d, ADR-0025): with reference = camera and no camera_info for camera_timeout_s, every new
+// scan gets a feature cloud referenced to its own time (same topic, same recipe), so the radar-only fallback
+// keeps detecting while the camera stream is down; no image will ever pair with these stamps.
 // Measured cost of the legacy reference for the model (tools/eval/radar_skew.py): -1.96 mAP pt, and its
 // missing dyn_prop -0.49 pt / VRU recall -1.4 pt.
 //
@@ -73,6 +76,7 @@ class RadarPreprocNode : public rclcpp::Node {
     radar_frame_ = declare_parameter("radar_frame", std::string("radar_front"));
     use_tf_mount_ = declare_parameter("use_tf_mount", true);
     camera_ref_ = declare_parameter("reference", std::string("camera")) == "camera";
+    camera_timeout_s_ = declare_parameter("camera_timeout_s", 0.25);
     max_scans_ = max_scans;
     max_age_s_ = max_age_s;
     acc_ = rcf::radar::ScanAccumulator(mount(), max_scans, max_age_s);
@@ -83,6 +87,7 @@ class RadarPreprocNode : public rclcpp::Node {
           "/camera/front/camera_info", rclcpp::SensorDataQoS().keep_last(20),
           [this](sensor_msgs::msg::CameraInfo::ConstSharedPtr m) {
             pending_cam_.push_back({toUs(m->header.stamp), std::chrono::steady_clock::now()});
+            last_cam_ = std::chrono::steady_clock::now();
             processPending();
           });
     }
@@ -192,6 +197,12 @@ class RadarPreprocNode : public rclcpp::Node {
       f.dyn_prop = dyn;
       buffer_.push_front(std::move(f));   // newest first (arrival order = time order on one sensor)
       while (buffer_.size() > static_cast<std::size_t>(max_scans_) + 4) buffer_.pop_back();
+      const auto now = std::chrono::steady_clock::now();
+      if (last_cam_ != std::chrono::steady_clock::time_point{} &&
+          now - last_cam_ > std::chrono::duration<double>(camera_timeout_s_)) {
+        pending_cam_.push_back({s.timestamp_us, now});   // camera silent: reference this scan's own time
+        ++scan_ref_;
+      }
       processPending();
       return;
     }
@@ -315,9 +326,9 @@ class RadarPreprocNode : public rclcpp::Node {
     if (scans_in_ == 0 || scans_in_ == logged_) return;
     logged_ = scans_in_;
     RCLCPP_INFO(get_logger(),
-                "scans in %zu, clouds out %zu (%.0f points/cloud), extrapolated %zu, no pose %zu, scans without dyn_prop %zu, mount from %s; "
+                "scans in %zu, clouds out %zu (%.0f points/cloud; %zu referenced to the scan while the camera was silent), extrapolated %zu, no pose %zu, scans without dyn_prop %zu, mount from %s; "
                 "processing mean %.1f us, max %.1f us",
-                scans_in_, scans_out_, scans_out_ ? static_cast<double>(points_out_) / static_cast<double>(scans_out_) : 0.0,
+                scans_in_, scans_out_, scans_out_ ? static_cast<double>(points_out_) / static_cast<double>(scans_out_) : 0.0, scan_ref_,
                 extrapolated_, no_pose_, no_dynprop_, mount_from_tf_ ? "/tf" : "parameters", scans_out_ ? sum_us_ / static_cast<double>(scans_out_) : 0.0, max_us_);
   }
 
@@ -345,6 +356,9 @@ class RadarPreprocNode : public rclcpp::Node {
   double max_age_s_ = 0.5;
   std::deque<rcf::radar::FeatureScan> buffer_;   // radar scans, newest first (camera reference)
   std::deque<PendingCam> pending_cam_;
+  std::chrono::steady_clock::time_point last_cam_{};
+  double camera_timeout_s_ = 0.25;
+  std::size_t scan_ref_ = 0;
   rclcpp::Publisher<PointCloud2>::SharedPtr feat_pub_;
   rclcpp::Subscription<sensor_msgs::msg::CameraInfo>::SharedPtr cam_sub_;
   std::size_t no_dynprop_ = 0;

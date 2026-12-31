@@ -13,6 +13,11 @@ Fixed input shapes (batch 1, so a TensorRT engine can be built for them):
     points         (1, P, 8)        float32 radar points (x y z rcs vx vy age dyn_prop), zero padded
     point_mask     (1, P)           float32, 1 = real point
 Outputs: heatmap logits (1, n_classes, 128, 128), regression (1, 10, 128, 128).
+
+The single-sensor fallback models (ADR-0011, REQ_SYS_017) get the same treatment (Week 12, Step 76):
+``DeployableRadar`` (rcf.models.radar_baseline.RadarBaseline; inputs points, point_mask) and
+``DeployableCamera`` (rcf.models.camera_lss.CameraLSS; inputs image, K, ego_from_cam), sharing the static
+scatter code with the fusion wrapper.
 """
 from __future__ import annotations
 
@@ -20,8 +25,9 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from rcf.models.camera_lss import IMAGE_SIZE, STRIDE, depth_bins
+from rcf.models.camera_lss import IMAGE_SIZE, STRIDE, CameraLSS, depth_bins
 from rcf.models.fusion import RADAR_PRIOR_ROWS, FusionBEV
+from rcf.models.radar_baseline import RadarBaseline
 
 MAX_POINTS = 1024
 
@@ -60,6 +66,46 @@ def radar_depth_prior_static(points, mask, K, ego_from_cam, image_size=IMAGE_SIZ
     return torch.cat([prior[:, :D], torch.log1p(prior[:, D:])], dim=1)
 
 
+def splat_static(grid, feats, ego_pts):
+    """Same as CameraLSS.splat (sum per BEV cell) with scatter_add instead of index_add_."""
+    g = grid
+    b, c = feats.shape[0], feats.shape[-1]
+    ix = torch.floor((ego_pts[..., 0] - g.x_min) / g.cell)
+    iy = torch.floor((ego_pts[..., 1] - g.y_min) / g.cell)
+    z = ego_pts[..., 2]
+    valid = (ix >= 0) & (ix < g.nx) & (iy >= 0) & (iy < g.ny) & (z > -3.0) & (z < 5.0)
+    cells = g.nx * g.ny
+    bofs = torch.arange(b, device=feats.device, dtype=ix.dtype).view(-1, 1, 1, 1) * (cells + 1)
+    flat = (torch.where(valid, ix * g.ny + iy, torch.full_like(ix, float(cells))) + bofs).reshape(-1, 1).long()
+    canvas = torch.zeros(b * (cells + 1), c, dtype=torch.float32, device=feats.device)
+    canvas = canvas.scatter_add(0, flat.expand(-1, c), feats.reshape(-1, c))
+    canvas = canvas.view(b, cells + 1, c)[:, :cells]
+    return canvas.permute(0, 2, 1).reshape(b, c, g.nx, g.ny)
+
+
+def radar_bev_static(enc, grid, points, mask):
+    """Same as PointPillarEncoder.forward without in-place ops (mask is float 0/1)."""
+    g = grid
+    b, n, _ = points.shape
+    fx = (points[..., 0] - g.x_min) / g.cell
+    fy = (points[..., 1] - g.y_min) / g.cell
+    ix, iy = torch.floor(fx), torch.floor(fy)
+    valid = (mask > 0.5) & (ix >= 0) & (ix < g.nx) & (iy >= 0) & (iy < g.ny)
+    feats = torch.cat([points, ((fx - ix - 0.5) * g.cell).unsqueeze(-1),
+                       ((fy - iy - 0.5) * g.cell).unsqueeze(-1)], dim=-1)
+    f = F.relu(enc.mlp(feats))
+    cells = g.nx * g.ny
+    idx = ix.clamp(0, g.nx - 1) * g.ny + iy.clamp(0, g.ny - 1)
+    idx = torch.where(valid, idx, torch.full_like(idx, float(cells))).long()
+    canvas = torch.zeros(b, cells + 1, enc.out_ch, dtype=torch.float32, device=points.device)
+    canvas = canvas.scatter_reduce(1, idx.unsqueeze(-1).expand(-1, -1, enc.out_ch), f, reduce="amax",
+                                   include_self=True)
+    count = torch.zeros(b, cells + 1, dtype=torch.float32, device=points.device)
+    count = count.scatter_add(1, idx, valid.float())
+    canvas = torch.cat([canvas, torch.log1p(count).unsqueeze(-1)], dim=-1)[:, :cells]
+    return canvas.permute(0, 2, 1).reshape(b, enc.out_ch + 1, g.nx, g.ny)
+
+
 class DeployableFusion(nn.Module):
     """Wraps a trained FusionBEV; forward() is export-friendly and numerically equivalent."""
 
@@ -71,42 +117,10 @@ class DeployableFusion(nn.Module):
         self.grid = model.grid
 
     def splat(self, feats, ego_pts):
-        """Same as CameraLSS.splat (sum per BEV cell) with scatter_add instead of index_add_."""
-        g, cam = self.grid, self.m.cam
-        b, c = feats.shape[0], feats.shape[-1]
-        ix = torch.floor((ego_pts[..., 0] - g.x_min) / g.cell)
-        iy = torch.floor((ego_pts[..., 1] - g.y_min) / g.cell)
-        z = ego_pts[..., 2]
-        valid = (ix >= 0) & (ix < g.nx) & (iy >= 0) & (iy < g.ny) & (z > -3.0) & (z < 5.0)
-        cells = g.nx * g.ny
-        bofs = torch.arange(b, device=feats.device, dtype=ix.dtype).view(-1, 1, 1, 1) * (cells + 1)
-        flat = (torch.where(valid, ix * g.ny + iy, torch.full_like(ix, float(cells))) + bofs).reshape(-1, 1).long()
-        canvas = torch.zeros(b * (cells + 1), c, dtype=torch.float32, device=feats.device)
-        canvas = canvas.scatter_add(0, flat.expand(-1, c), feats.reshape(-1, c))
-        canvas = canvas.view(b, cells + 1, c)[:, :cells]
-        return canvas.permute(0, 2, 1).reshape(b, c, g.nx, g.ny)
+        return splat_static(self.grid, feats, ego_pts)
 
     def radar_bev(self, points, mask):
-        """Same as PointPillarEncoder.forward without in-place ops (mask is float 0/1)."""
-        enc, g = self.m.radar, self.grid
-        b, n, _ = points.shape
-        fx = (points[..., 0] - g.x_min) / g.cell
-        fy = (points[..., 1] - g.y_min) / g.cell
-        ix, iy = torch.floor(fx), torch.floor(fy)
-        valid = (mask > 0.5) & (ix >= 0) & (ix < g.nx) & (iy >= 0) & (iy < g.ny)
-        feats = torch.cat([points, ((fx - ix - 0.5) * g.cell).unsqueeze(-1),
-                           ((fy - iy - 0.5) * g.cell).unsqueeze(-1)], dim=-1)
-        f = F.relu(enc.mlp(feats))
-        cells = g.nx * g.ny
-        idx = ix.clamp(0, g.nx - 1) * g.ny + iy.clamp(0, g.ny - 1)
-        idx = torch.where(valid, idx, torch.full_like(idx, float(cells))).long()
-        canvas = torch.zeros(b, cells + 1, enc.out_ch, dtype=torch.float32, device=points.device)
-        canvas = canvas.scatter_reduce(1, idx.unsqueeze(-1).expand(-1, -1, enc.out_ch), f, reduce="amax",
-                                       include_self=True)
-        count = torch.zeros(b, cells + 1, dtype=torch.float32, device=points.device)
-        count = count.scatter_add(1, idx, valid.float())
-        canvas = torch.cat([canvas, torch.log1p(count).unsqueeze(-1)], dim=-1)[:, :cells]
-        return canvas.permute(0, 2, 1).reshape(b, enc.out_ch + 1, g.nx, g.ny)
+        return radar_bev_static(self.m.radar, self.grid, points, mask)
 
     def forward(self, image, K, ego_from_cam, points, point_mask):
         m, cam = self.m, self.m.cam
@@ -125,6 +139,36 @@ class DeployableFusion(nn.Module):
             both = torch.cat([bev_cam * w[:, :1], bev_radar * w[:, 1:]], dim=1)
         hm, reg = m.head(cam.backbone(m.fuse(both)))
         return hm, reg
+
+
+class DeployableRadar(nn.Module):
+    """Radar-only fallback model (RadarBaseline) in export-friendly form: forward(points, point_mask)."""
+
+    def __init__(self, model: RadarBaseline):
+        super().__init__()
+        self.m, self.grid = model, model.grid
+
+    def forward(self, points, point_mask):
+        bev = radar_bev_static(self.m.encoder, self.grid, points, point_mask)
+        return self.m.head(self.m.backbone(bev))
+
+
+class DeployableCamera(nn.Module):
+    """Camera-only fallback model (CameraLSS) in export-friendly form: forward(image, K, ego_from_cam)."""
+
+    def __init__(self, model: CameraLSS):
+        super().__init__()
+        self.m, self.grid = model, model.grid
+
+    def forward(self, image, K, ego_from_cam):
+        cam = self.m
+        x = (image / 255.0 - cam.mean) / cam.std
+        out = cam.depth_net(cam.encoder(x))
+        depth_logits, context = out[:, :cam.d], out[:, cam.d:]
+        prob = depth_logits.softmax(dim=1)
+        lifted = prob.unsqueeze(-1) * context.permute(0, 2, 3, 1).unsqueeze(1)
+        bev = splat_static(self.grid, lifted, cam.frustum_to_ego(K, ego_from_cam))
+        return cam.head(cam.backbone(bev))
 
 
 def pad_points(points: torch.Tensor, mask: torch.Tensor, max_points: int = MAX_POINTS):

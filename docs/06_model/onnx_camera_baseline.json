@@ -1,0 +1,78 @@
+{
+  "version": "camera_baseline",
+  "model": "camera",
+  "onnx_file": "checkpoints/camera_baseline/best.onnx",
+  "sha256": "6dbb2a308ea04305983623ed7ac29dd99334496265a47ac315c770a5190b16db",
+  "source_checkpoint": "checkpoints/camera_baseline/best.pt",
+  "source_sha256": "38167cc738fed0a29bc2c8f15078266d582c6b2a4d2cc8d41d20ec89e693455a",
+  "opset": 18,
+  "exporter": "torch.onnx dynamo (torch 2.14.1+cu130)",
+  "nodes": 167,
+  "operators": [
+    "Add",
+    "And",
+    "Cast",
+    "Concat",
+    "Conv",
+    "Div",
+    "Einsum",
+    "Expand",
+    "Floor",
+    "Gather",
+    "Greater",
+    "GreaterOrEqual",
+    "Less",
+    "MaxPool",
+    "Mul",
+    "Relu",
+    "Reshape",
+    "Resize",
+    "ScatterElements",
+    "Slice",
+    "Softmax",
+    "Sub",
+    "Transpose",
+    "Unsqueeze",
+    "Where"
+  ],
+  "inputs": {
+    "image": [
+      1,
+      3,
+      448,
+      800
+    ],
+    "K": [
+      1,
+      3,
+      3
+    ],
+    "ego_from_cam": [
+      1,
+      4,
+      4
+    ]
+  },
+  "outputs": {
+    "heatmap": [
+      1,
+      4,
+      128,
+      128
+    ],
+    "regression": [
+      1,
+      10,
+      128,
+      128
+    ]
+  },
+  "verification": {
+    "frames": 50,
+    "max_abs_diff_heatmap": 0.00086212158203125,
+    "max_abs_diff_regression": 7.31348991394043e-05,
+    "frames_identical_detections": 50,
+    "frames_with_truncated_points": 0,
+    "onnxruntime_cpu_ms_median": 155.3161355004704
+  }
+}

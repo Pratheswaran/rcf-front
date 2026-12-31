@@ -42,7 +42,7 @@ times. Rates are those of the nuScenes recordings used for replay.
    * - ``/radar/front/features``
      - sensor_msgs/PointCloud2
      - radar_preproc -> fusion_trt, safety_monitor (point count)
-     - one per image
+     - one per image (one per scan while no camera frame arrives for 0.25 s, ADR-0025)
      - **model radar input**: ``base_link`` at the image time, stamped with the image time; fields x y z rcs vx
        vy age dyn_prop (float32), newest scans first; causal selection of up to 5 scans within 0.5 s
        (REQ_SYS_006; ``rcf_radar_preproc/radar_features.hpp``)
@@ -51,7 +51,8 @@ times. Rates are those of the nuScenes recordings used for replay.
      - fusion_trt -> tracker
      - one per image
      - detections with score >= 0.3: class, score, centre, yaw, size (l w h), velocity, 2x2 position and
-       velocity covariance from the conformal 90 % radius of the class and range bin
+       velocity covariance from the conformal 90 % radius of the class and range bin; ``model``: perception path
+       (fusion, radar-only, camera-only, none) chosen from the monitor's mode on ``/safety/health`` (ADR-0025)
    * - ``/perception/detections``
      - visualization_msgs/MarkerArray
      - fusion_trt -> visualisation
@@ -70,7 +71,7 @@ times. Rates are those of the nuScenes recordings used for replay.
      - dead-reckoned pose (odom frame) and ego twist used for that frame
    * - ``/safety/health``
      - rcf_msgs/SensorHealth
-     - safety monitor -> AEB demo, diagnostics, replay check
+     - safety monitor -> AEB demo, fusion_trt (fallback engine choice), diagnostics, replay check
      - per image, plus watchdog steps
      - active and single-frame mode, camera / radar lost, reasons, six camera metrics, frame change, radar
        point count, stream watchdog and frozen flags, share of stuck tiles and the ego speed used by the

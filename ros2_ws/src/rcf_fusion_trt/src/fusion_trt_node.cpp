@@ -6,6 +6,10 @@
 //                                             x y z rcs vx vy age dyn_prop in base_link at the image time,
 //                                             stamped with the image time
 //             /tf, /tf_static                 base_link -> cam_front (camera mounting)
+//             /safety/health                  rcf_msgs/SensorHealth: active mode of the safety monitor (Step 76,
+//                                             ADR-0025): FALLBACK_RADAR -> radar_engine, FALLBACK_CAMERA ->
+//                                             camera_engine, UNAVAILABLE -> no detections; NOMINAL / DEGRADED (or
+//                                             no monitor) -> the fusion engine. Latest message at processing time.
 // Publishes   /perception/objects             rcf_msgs/DetectedObjectArray (score >= score_threshold), with
 //                                             position / velocity covariance from the conformal 90 % radius of
 //                                             the class and range bin (config/uncertainty.yaml)
@@ -14,6 +18,10 @@
 // Image and radar are paired by EXACT stamp (radar_preproc stamps its cloud with the image time).
 // Pipeline per pair (every step verified against Python, Week 9): libjpeg-turbo decode -> antialiased
 // resize to 800x448 (bit-exact Pillow) -> engine (fp16conv, ADR-0012) -> CenterPoint decode.
+// In FALLBACK_CAMERA an image whose radar features have not arrived within radar_wait_s is processed alone; in
+// FALLBACK_RADAR a feature cloud without an image (camera stream down: radar_preproc references it to the scan,
+// Step 76d) is processed alone with the radar-only engine after radar_wait_s.
+// /perception/objects carries the path used (model field).
 #include <algorithm>
 #include <array>
 #include <cstdio>
@@ -33,6 +41,7 @@
 #include <visualization_msgs/msg/marker_array.hpp>
 
 #include "rcf_msgs/msg/detected_object_array.hpp"
+#include "rcf_msgs/msg/sensor_health.hpp"
 
 #include "rcf_fusion_trt/decode.hpp"
 #include "rcf_fusion_trt/image_preproc.hpp"
@@ -86,11 +95,20 @@ class FusionTrtNode : public rclcpp::Node {
     score_threshold_ = declare_parameter("score_threshold", 0.3);
     camera_frame_ = declare_parameter("camera_frame", std::string("cam_front"));
     engine_ = std::make_unique<rcf_fusion_trt::TrtEngine>(engine);
+    const std::string radar_engine = declare_parameter("radar_engine", std::string(""));
+    const std::string camera_engine = declare_parameter("camera_engine", std::string(""));
+    radar_wait_s_ = declare_parameter("radar_wait_s", 0.2);
+    if (!radar_engine.empty()) radar_engine_ = std::make_unique<rcf_fusion_trt::TrtEngine>(radar_engine);
+    if (!camera_engine.empty()) camera_engine_ = std::make_unique<rcf_fusion_trt::TrtEngine>(camera_engine);
     image_buf_.resize(static_cast<std::size_t>(3) * kH * kW);
     points_.assign(static_cast<std::size_t>(kMaxPoints) * kFeat, 0.0f);
     mask_.assign(kMaxPoints, 0.0f);
     hm_.resize(engine_->tensor("heatmap").numel);
     reg_.resize(engine_->tensor("regression").numel);
+    for (const auto* e : {radar_engine_.get(), camera_engine_.get()}) {
+      if (e && (e->tensor("heatmap").numel != hm_.size() || e->tensor("regression").numel != reg_.size()))
+        throw std::runtime_error("fallback engine output shapes differ from the fusion engine");
+    }
 
     range_bins_ = declare_parameter("range_bins", std::vector<double>{});
     for (int c = 0; c < 4; ++c) {
@@ -117,12 +135,20 @@ class FusionTrtNode : public rclcpp::Node {
           radar_[toUs(m->header.stamp)] = {m, std::chrono::steady_clock::now()};
           tryProcess();
         });
+    health_sub_ = create_subscription<rcf_msgs::msg::SensorHealth>("/safety/health", rclcpp::QoS(20),
+        [this](rcf_msgs::msg::SensorHealth::ConstSharedPtr m) { mode_ = m->mode; });
+    pair_timer_ = create_wall_timer(std::chrono::milliseconds(20), [this] { tryProcess(); });
     auto on_tf = [this](tf2_msgs::msg::TFMessage::ConstSharedPtr m) { onTf(*m); };
     tf_sub_ = create_subscription<tf2_msgs::msg::TFMessage>("/tf", rclcpp::QoS(100), on_tf);
     tf_static_sub_ = create_subscription<tf2_msgs::msg::TFMessage>("/tf_static", rclcpp::QoS(10).transient_local(), on_tf);
     stats_timer_ = create_wall_timer(std::chrono::seconds(5), [this] { logStats(); });
-    RCLCPP_INFO(get_logger(), "fusion_trt: engine %s, activations %.0f MB, publishing score >= %.2f",
-                engine.c_str(), static_cast<double>(engine_->deviceMemoryBytes()) / 1e6, score_threshold_);
+    RCLCPP_INFO(get_logger(), "fusion_trt: engine %s, activations %.0f MB, publishing score >= %.2f; fallback engines: "
+                "radar %s (%.0f MB), camera %s (%.0f MB)",
+                engine.c_str(), static_cast<double>(engine_->deviceMemoryBytes()) / 1e6, score_threshold_,
+                radar_engine.empty() ? "none" : radar_engine.c_str(),
+                radar_engine_ ? static_cast<double>(radar_engine_->deviceMemoryBytes()) / 1e6 : 0.0,
+                camera_engine.empty() ? "none" : camera_engine.c_str(),
+                camera_engine_ ? static_cast<double>(camera_engine_->deviceMemoryBytes()) / 1e6 : 0.0);
   }
 
   ~FusionTrtNode() override {
@@ -165,9 +191,16 @@ class FusionTrtNode : public rclcpp::Node {
       const auto it = images_.begin();
       const auto r = radar_.find(it->first);
       if (r != radar_.end() && info_ && have_mount_) {
-        process(it->first, it->second, r->second);
+        process(it->first, &it->second, &r->second);
         images_.erase(it);
         radar_.erase(r);
+        continue;
+      }
+      // radar lost: the camera-only fallback does not need radar features; do not wait for them forever
+      if (r == radar_.end() && info_ && have_mount_ && mode_ == rcf_msgs::msg::SensorHealth::FALLBACK_CAMERA &&
+          camera_engine_ && ms(it->second.arrival, std::chrono::steady_clock::now()) > 1e3 * radar_wait_s_) {
+        process(it->first, &it->second, nullptr);
+        images_.erase(it);
         continue;
       }
       if (!images_.empty() && images_.rbegin()->first - it->first > 1000000) {
@@ -180,46 +213,86 @@ class FusionTrtNode : public rclcpp::Node {
     while (!radar_.empty() && !images_.empty() && radar_.begin()->first < images_.begin()->first - 1000000) {
       radar_.erase(radar_.begin());
     }
+    // camera stream down: feature clouds without an image go to the radar-only engine (oldest first)
+    const auto now = std::chrono::steady_clock::now();
+    while (!radar_.empty() && radar_engine_ && mode_ == rcf_msgs::msg::SensorHealth::FALLBACK_RADAR) {
+      const auto r = radar_.begin();
+      if (images_.count(r->first) || ms(r->second.arrival, now) <= 1e3 * radar_wait_s_) break;
+      if (!images_.empty() && images_.begin()->first < r->first) break;   // an older image is still waiting
+      process(r->first, nullptr, &r->second);
+      radar_.erase(r);
+    }
+    while (radar_.size() > 1 && images_.empty() && radar_.begin()->first < radar_.rbegin()->first - 1000000) {
+      radar_.erase(radar_.begin());   // not in fallback: do not keep unpaired clouds forever
+    }
   }
 
-  void process(std::int64_t stamp, const Timed<CompressedImage>& img, const Timed<PointCloud2>& radar) {
+  void process(std::int64_t stamp, const Timed<CompressedImage>* img_in, const Timed<PointCloud2>* radar_in) {
     const auto t0 = std::chrono::steady_clock::now();
-    const auto paired = std::max(img.arrival, radar.arrival);
-    // camera: decode, resize, layout, intrinsics
-    const auto full = jpeg_.decode(img.msg->data.data(), img.msg->data.size());
-    const auto t1 = std::chrono::steady_clock::now();
-    const auto small = rcf_fusion_trt::resizeBilinearAA(full, kW, kH);
-    rcf_fusion_trt::toCHWFloat(small, image_buf_.data());
-    double K[9];
-    for (int i = 0; i < 9; ++i) K[i] = info_->k[static_cast<std::size_t>(i)];
-    float Ks[9];
-    rcf_fusion_trt::scaleIntrinsics(K, full.width, full.height, kW, kH, Ks);
+    const auto paired = radar_in && img_in ? std::max(img_in->arrival, radar_in->arrival)
+                                           : img_in ? img_in->arrival : radar_in->arrival;
+    const auto& header_stamp = img_in ? img_in->msg->header.stamp : radar_in->msg->header.stamp;
+    // perception path from the safety monitor's active mode (fusion if the fallback engine is not loaded)
+    using SH = rcf_msgs::msg::SensorHealth;
+    using DO = rcf_msgs::msg::DetectedObjectArray;
+    std::uint8_t model = DO::MODEL_FUSION;
+    if (mode_ == SH::UNAVAILABLE) model = DO::MODEL_NONE;
+    else if (mode_ == SH::FALLBACK_RADAR && radar_engine_) model = DO::MODEL_RADAR;
+    else if (mode_ == SH::FALLBACK_CAMERA && camera_engine_) model = DO::MODEL_CAMERA;
+    if (!radar_in && model != DO::MODEL_CAMERA) return;   // mode changed while waiting: radar needed again
+    if (!img_in && model != DO::MODEL_RADAR) return;      // camera back / mode changed: image needed again
+    if (!img_in) ++scan_only_;
+    ++per_model_[model];
+    if (model == DO::MODEL_NONE) {
+      publish(header_stamp, {}, model);
+      return;
+    }
+    rcf_fusion_trt::TrtEngine& eng = model == DO::MODEL_RADAR ? *radar_engine_
+                                     : model == DO::MODEL_CAMERA ? *camera_engine_ : *engine_;
+    // camera: decode, resize, layout, intrinsics (not needed by the radar-only engine)
+    float Ks[9] = {};
+    auto t1 = t0;
+    if (model != DO::MODEL_RADAR) {
+      const auto full = jpeg_.decode(img_in->msg->data.data(), img_in->msg->data.size());
+      t1 = std::chrono::steady_clock::now();
+      const auto small = rcf_fusion_trt::resizeBilinearAA(full, kW, kH);
+      rcf_fusion_trt::toCHWFloat(small, image_buf_.data());
+      double K[9];
+      for (int i = 0; i < 9; ++i) K[i] = info_->k[static_cast<std::size_t>(i)];
+      rcf_fusion_trt::scaleIntrinsics(K, full.width, full.height, kW, kH, Ks);
+    }
     const auto t2 = std::chrono::steady_clock::now();
-    // radar: first kMaxPoints points (newest scans first) + mask
-    const std::size_t n = static_cast<std::size_t>(radar.msg->width) * radar.msg->height;
+    // radar: first kMaxPoints points (newest scans first) + mask (none for the camera-only engine)
+    static const PointCloud2 kEmpty;
+    const PointCloud2& radar_msg = radar_in ? *radar_in->msg : kEmpty;
+    const std::size_t n = static_cast<std::size_t>(radar_msg.width) * radar_msg.height;
     const std::size_t k = std::min<std::size_t>(n, kMaxPoints);
     if (n > kMaxPoints) ++truncated_;
     std::fill(points_.begin(), points_.end(), 0.0f);
     std::fill(mask_.begin(), mask_.end(), 0.0f);
     if (n > 0) {
-      sensor_msgs::PointCloud2ConstIterator<float> it(*radar.msg, "x");   // 8 consecutive float32 fields
+      sensor_msgs::PointCloud2ConstIterator<float> it(radar_msg, "x");   // 8 consecutive float32 fields
       for (std::size_t i = 0; i < k; ++i, ++it) {
         for (int j = 0; j < kFeat; ++j) points_[i * kFeat + static_cast<std::size_t>(j)] = (&it[0])[j];
         mask_[i] = 1.0f;
       }
     }
     // engine
-    engine_->setInput("image", image_buf_.data(), image_buf_.size());
-    engine_->setInput("K", Ks, 9);
-    engine_->setInput("ego_from_cam", ego_from_cam_.data(), 16);
-    engine_->setInput("points", points_.data(), points_.size());
-    engine_->setInput("point_mask", mask_.data(), mask_.size());
-    engine_->enqueue();
-    engine_->getOutput("heatmap", hm_.data(), hm_.size());
-    engine_->getOutput("regression", reg_.data(), reg_.size());
+    // each engine gets only the inputs it has (fusion: all five; radar: points, mask; camera: image, K, mount)
+    for (const auto& ti : eng.tensors()) {
+      if (!ti.is_input) continue;
+      if (ti.name == "image") eng.setInput("image", image_buf_.data(), image_buf_.size());
+      else if (ti.name == "K") eng.setInput("K", Ks, 9);
+      else if (ti.name == "ego_from_cam") eng.setInput("ego_from_cam", ego_from_cam_.data(), 16);
+      else if (ti.name == "points") eng.setInput("points", points_.data(), points_.size());
+      else if (ti.name == "point_mask") eng.setInput("point_mask", mask_.data(), mask_.size());
+    }
+    eng.enqueue();
+    eng.getOutput("heatmap", hm_.data(), hm_.size());
+    eng.getOutput("regression", reg_.data(), reg_.size());
     const auto t3 = std::chrono::steady_clock::now();
     const auto dets = rcf_fusion_trt::decode(hm_.data(), reg_.data(), rcf_fusion_trt::DecodeParams{});
-    publish(img.msg->header.stamp, dets);
+    publish(header_stamp, dets, model);
     const auto t4 = std::chrono::steady_clock::now();
     s_wait_.add(ms(paired, t0));
     s_decode_.add(ms(t0, t1));
@@ -239,10 +312,12 @@ class FusionTrtNode : public rclcpp::Node {
     return sigma * sigma;
   }
 
-  void publish(const builtin_interfaces::msg::Time& stamp, const std::vector<rcf_fusion_trt::Detection>& dets) {
+  void publish(const builtin_interfaces::msg::Time& stamp, const std::vector<rcf_fusion_trt::Detection>& dets,
+               std::uint8_t model) {
     rcf_msgs::msg::DetectedObjectArray objs;
     objs.header.stamp = stamp;
     objs.header.frame_id = "base_link";
+    objs.model = model;
     for (const auto& d : dets) {
       if (d.score < score_threshold_) continue;
       rcf_msgs::msg::DetectedObject o;
@@ -305,17 +380,25 @@ class FusionTrtNode : public rclcpp::Node {
     if (frames_ == 0 || frames_ == logged_) return;
     logged_ = frames_;
     RCLCPP_INFO(get_logger(),
-                "frames %zu (%.1f objects/frame), unpaired images dropped %zu, radar truncated %zu | ms median/p99: "
+                "frames %zu (%.1f objects/frame; fusion %zu, radar %zu (%zu without image), camera %zu, none %zu), unpaired images "
+                "dropped %zu, radar truncated %zu | ms median/p99: "
                 "wait %.2f/%.2f, jpeg %.2f/%.2f, resize %.2f/%.2f, engine %.2f/%.2f, decode+publish %.2f/%.2f, "
                 "total %.2f/%.2f",
-                frames_, static_cast<double>(objects_) / static_cast<double>(frames_), dropped_, truncated_,
+                frames_, static_cast<double>(objects_) / static_cast<double>(frames_), per_model_[0], per_model_[1], scan_only_,
+                per_model_[2], per_model_[3], dropped_, truncated_,
                 s_wait_.p(50), s_wait_.p(99), s_decode_.p(50), s_decode_.p(99), s_resize_.p(50), s_resize_.p(99),
                 s_engine_.p(50), s_engine_.p(99), s_post_.p(50), s_post_.p(99), s_total_.p(50), s_total_.p(99));
   }
 
   double score_threshold_ = 0.3;
   std::string camera_frame_;
-  std::unique_ptr<rcf_fusion_trt::TrtEngine> engine_;
+  std::unique_ptr<rcf_fusion_trt::TrtEngine> engine_, radar_engine_, camera_engine_;
+  std::uint8_t mode_ = rcf_msgs::msg::SensorHealth::NOMINAL;
+  double radar_wait_s_ = 0.2;
+  std::array<std::size_t, 4> per_model_{};
+  std::size_t scan_only_ = 0;
+  rclcpp::Subscription<rcf_msgs::msg::SensorHealth>::SharedPtr health_sub_;
+  rclcpp::TimerBase::SharedPtr pair_timer_;
   rcf_fusion_trt::JpegDecoder jpeg_;
   std::vector<float> image_buf_, points_, mask_, hm_, reg_;
   std::array<float, 16> ego_from_cam_{};

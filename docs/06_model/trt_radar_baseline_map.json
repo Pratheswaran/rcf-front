@@ -1,0 +1,38 @@
+{
+  "version": "radar_baseline",
+  "model": "radar",
+  "frames": 6019,
+  "stride": 1,
+  "activation_memory_mb": {
+    "fp32": 42.471936
+  },
+  "requirement": "REQ_SYS_003: mAP loss <= 1.0 point vs FP32",
+  "results": {
+    "pytorch_fp32": {
+      "mAP": 0.12294627262358233,
+      "loss_points": 0.0,
+      "pass": true,
+      "vru_recall_at_0.1fp": 0.11742112482853223,
+      "per_class_map": {
+        "car": 0.3754566095650037,
+        "truck_bus": 0.06126111814850485,
+        "pedestrian": 0.05468596005971514,
+        "cyclist": 0.0003814027211055755
+      },
+      "engine": null
+    },
+    "fp32": {
+      "mAP": 0.12286472575274131,
+      "loss_points": 0.008154687084102608,
+      "pass": true,
+      "vru_recall_at_0.1fp": 0.11742112482853223,
+      "per_class_map": {
+        "car": 0.3752936272162114,
+        "truck_bus": 0.061119146096365706,
+        "pedestrian": 0.05466433414346327,
+        "cyclist": 0.00038179555492486755
+      },
+      "engine": "checkpoints/engines/rcf_radar_baseline_fp32.plan"
+    }
+  }
+}

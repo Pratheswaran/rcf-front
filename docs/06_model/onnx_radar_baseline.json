@@ -1,0 +1,71 @@
+{
+  "version": "radar_baseline",
+  "model": "radar",
+  "onnx_file": "checkpoints/radar_baseline/best.onnx",
+  "sha256": "48281f9a0e1d947f46b09dcc91b69dd02bfab036f39547d566c90395c526bc94",
+  "source_checkpoint": "checkpoints/radar_baseline/best.pt",
+  "source_sha256": "fcebca3ea0bfcd099969062c057e1e4e7bb5cac2dac8e9652d2db13810481fa6",
+  "opset": 18,
+  "exporter": "torch.onnx dynamo (torch 2.14.1+cu130)",
+  "nodes": 94,
+  "operators": [
+    "Add",
+    "And",
+    "Cast",
+    "Clip",
+    "Concat",
+    "Conv",
+    "Div",
+    "Expand",
+    "Floor",
+    "Gather",
+    "Greater",
+    "GreaterOrEqual",
+    "Less",
+    "Log",
+    "MatMul",
+    "Mul",
+    "Relu",
+    "Reshape",
+    "Resize",
+    "ScatterElements",
+    "Slice",
+    "Sub",
+    "Transpose",
+    "Unsqueeze",
+    "Where"
+  ],
+  "inputs": {
+    "points": [
+      1,
+      1024,
+      8
+    ],
+    "point_mask": [
+      1,
+      1024
+    ]
+  },
+  "outputs": {
+    "heatmap": [
+      1,
+      4,
+      128,
+      128
+    ],
+    "regression": [
+      1,
+      10,
+      128,
+      128
+    ]
+  },
+  "verification": {
+    "frames": 50,
+    "max_abs_diff_heatmap": 0.00016641616821289062,
+    "max_abs_diff_regression": 0.0002721548080444336,
+    "frames_identical_detections": 50,
+    "frames_with_truncated_points": 0,
+    "onnxruntime_cpu_ms_median": 60.440766501415055
+  }
+}

@@ -94,6 +94,11 @@ Test Specification
    (``tools/replay/run_fault_campaign.sh``): black frames FALLBACK_RADAR after 142 ms, frozen image 143 ms,
    camera stream stop 215 ms, radar stream stop FALLBACK_CAMERA after 177 ms; C++ = Python on every frame.
    The trigger changed from 200 to 250 ms after a measurement of real sensor gaps (ADR-0013).
+   C++ perception path (ADR-0025): radar-only and camera-only TensorRT engines equal their PyTorch models on
+   full validation (0.1229, 0.1905); fusion_trt switches on the monitor's mode, and fault replays
+   (``tools/replay/run_fallback_replay.sh``) produced radar-only output for black frames, frozen image and a
+   camera stream stop (35 frames without an image while the camera was down), camera-only output for a radar
+   stream stop, node = Python with 0 unmatched detections in every fallback frame.
 
 .. test:: Calibrated position uncertainty coverage
    :id: TEST_SYS_011

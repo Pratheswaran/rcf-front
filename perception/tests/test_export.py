@@ -1,7 +1,10 @@
 import numpy as np
 import torch
 
-from rcf.export.deploy_model import DeployableFusion, pad_points, radar_depth_prior_static
+from rcf.export.deploy_model import (DeployableCamera, DeployableFusion, DeployableRadar, pad_points,
+                                     radar_depth_prior_static)
+from rcf.models.camera_lss import CameraLSS
+from rcf.models.radar_baseline import RadarBaseline
 from rcf.models.fusion import FusionBEV, radar_depth_prior
 
 
@@ -51,3 +54,33 @@ def test_pad_points_truncates_and_masks():
     assert p.shape == (1, 6, 3) and m.tolist() == [[1.0] * 6]
     p, m = pad_points(pts, mask, 12)
     assert m[0, 8:].sum() == 0 and np.allclose(p[0, 10:].numpy(), 0)
+
+
+def _randomise_bn(model):
+    for mod in model.modules():
+        if isinstance(mod, torch.nn.BatchNorm2d):
+            mod.running_mean.uniform_(-0.1, 0.1)
+            mod.running_var.uniform_(0.5, 1.5)
+
+
+def test_deployable_radar_matches_training_model():
+    torch.manual_seed(0)
+    model = RadarBaseline(4).eval()
+    _randomise_bn(model)
+    _, _, _, pts, mask = _inputs()
+    with torch.no_grad():
+        hm, reg = model(pts, mask)
+        p, m = pad_points(pts, mask, 512)
+        hm2, reg2 = DeployableRadar(model).eval()(p, m)
+    assert torch.allclose(hm, hm2, atol=1e-5) and torch.allclose(reg, reg2, atol=1e-5)
+
+
+def test_deployable_camera_matches_training_model():
+    torch.manual_seed(0)
+    model = CameraLSS(4, pretrained=False).eval()
+    _randomise_bn(model)
+    img, K, E, _, _ = _inputs()
+    with torch.no_grad():
+        hm, reg, _ = model(img, K, E)
+        hm2, reg2 = DeployableCamera(model).eval()(img, K, E)
+    assert torch.allclose(hm, hm2, atol=1e-5) and torch.allclose(reg, reg2, atol=1e-5)

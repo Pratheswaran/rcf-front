@@ -12,6 +12,8 @@ Detections with score >= 0.3 are matched one-to-one (same class, centre distance
 detections at 5 cm and at 0.5 m, and the centre distance of matched pairs. The typed output
 /perception/objects (rcf_msgs/DetectedObjectArray) must carry the same objects as the markers, with the
 covariance of the conformal radius of each object's class and range bin (config/uncertainty.yaml).
+Fallback paths (Step 76, ADR-0025): every frame is checked with the engine the node says it used
+(/perception/objects model field: fusion, radar-only, camera-only, none); --radar-engine / --camera-engine.
 
 Example (inside the dev container, --gpus all; normally started by run_fusion_replay.sh):
     python tools/replay/check_fusion_trt.py --bag outputs/mcap/scene-0061
@@ -72,6 +74,8 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--bag", default="outputs/mcap/scene-0061")
     ap.add_argument("--engine", default="checkpoints/engines/rcf_fusion_v0.2_fp16conv.plan")
+    ap.add_argument("--radar-engine", default=None)
+    ap.add_argument("--camera-engine", default=None)
     ap.add_argument("--idle", type=float, default=4.0)
     ap.add_argument("--timeout", type=float, default=240.0)
     ap.add_argument("--out", default="outputs/replay")
@@ -80,7 +84,7 @@ def main() -> None:
 
     rclpy.init()
     node = rclpy.create_node("fusion_trt_check")
-    dets, feats, objs, last = {}, {}, {}, [None]
+    dets, feats, objs, models, last = {}, {}, {}, {}, [None]
 
     def on_dets(msg):
         rows = []
@@ -98,6 +102,7 @@ def main() -> None:
         feats[stamp_us(msg.header.stamp)] = cloud_array(msg, list(COLUMNS)) if msg.width else np.zeros((0, 8))
 
     def on_objs(msg):
+        models[stamp_us(msg.header.stamp)] = int(msg.model)
         objs[stamp_us(msg.header.stamp)] = [(o.position.x, o.position.y, o.classification,
                                               o.position_covariance[0], o.velocity_covariance[0]) for o in msg.objects]
 
@@ -161,16 +166,23 @@ def main() -> None:
             elif stamp_us(m.header.stamp) in dets:
                 jpeg[stamp_us(m.header.stamp)] = bytes(m.data)
 
-    runner, grid = TrtRunner(Path(args.engine)), BevGrid()
+    grid = BevGrid()
+    runners = {0: TrtRunner(Path(args.engine))}
+    if args.radar_engine:
+        runners[1] = TrtRunner(Path(args.radar_engine))
+    if args.camera_engine:
+        runners[2] = TrtRunner(Path(args.camera_engine))
 
-    def run(img, Ks, mount, radar):
+    def run(img, Ks, mount, radar, model=0):
+        runner = runners[model]
         pts = np.zeros((1, MAX_POINTS, 8), np.float32)
         mask = np.zeros((1, MAX_POINTS), np.float32)
         k = min(len(radar), MAX_POINTS)
         pts[0, :k], mask[0, :k] = radar[:k], 1.0
-        runner.set_inputs({"image": torch.from_numpy(img)[None], "K": torch.from_numpy(Ks)[None],
-                           "ego_from_cam": torch.from_numpy(mount.astype(np.float32))[None],
-                           "points": torch.from_numpy(pts), "point_mask": torch.from_numpy(mask)})
+        inp = {"image": torch.from_numpy(img)[None], "K": torch.from_numpy(Ks)[None],
+               "ego_from_cam": torch.from_numpy(mount.astype(np.float32))[None],
+               "points": torch.from_numpy(pts), "point_mask": torch.from_numpy(mask)}
+        runner.set_inputs({k: v for k, v in inp.items() if k in runner.bufs})
         runner.run()
         d = np.asarray(decode(runner.bufs["heatmap"].float().cpu(), runner.bufs["regression"].float().cpu(), grid)[0])
         d = d[d[:, 9] >= SCORE] if len(d) else d.reshape(0, 11)
@@ -178,8 +190,25 @@ def main() -> None:
 
     res = {"A_node_radar": {"un5cm": 0, "un50cm": 0, "dist": [], "ref_dets": 0},
            "B_python_radar": {"un5cm": 0, "un50cm": 0, "dist": [], "ref_dets": 0}}
-    frames = node_dets = 0
+    frames = node_dets = scan_only = 0
+    dummy_img, dummy_K, dummy_mount = np.zeros((3, H, W), np.float32), np.eye(3, dtype=np.float32), np.eye(4)
+    per_model = {0: 0, 1: 0, 2: 0, 3: 0}
+    none_with_dets = 0
     for t, nd in sorted(dets.items()):
+        if models.get(t, 0) == 1 and t not in jpeg and t in feats:   # camera down: radar-only on a scan-time cloud
+            per_model[1] += 1
+            scan_only += 1
+            frames += 1
+            node_dets += len(nd)
+            ref = run(dummy_img, dummy_K, dummy_mount, feats[t], 1)
+            u5, dist = match(nd, ref, 0.05)
+            u50, dist50 = match(nd, ref, 0.5)
+            r = res["A_node_radar"]
+            r["un5cm"] += u5
+            r["un50cm"] += u50
+            r["dist"] += dist50
+            r["ref_dets"] += len(ref)
+            continue
         if t not in jpeg or t not in K or t not in cam_mount or t not in world_from_ego:
             continue
         Kraw, w, h = K[t]
@@ -189,16 +218,24 @@ def main() -> None:
         Ks[0] *= W / img.width
         Ks[1] *= H / img.height
         Ks = Ks.astype(np.float32)
+        model = models.get(t, 0)
+        per_model[model] += 1
+        if model == 3:                      # both sensors lost: the node must publish nothing
+            none_with_dets += int(len(nd) > 0)
+            continue
         radars = {}
-        if t in feats:
-            radars["A_node_radar"] = feats[t]
-        sel = [i for i in select_causal(ts, t, 5) if (t - ts[i]) * 1e-6 <= 0.5]
-        sel = [i for k, i in enumerate(sel) if i == sel[0] + k]
-        radars["B_python_radar"] = build_radar_features([sweeps[i] for i in sel], world_from_ego[t], t)
+        if model == 2:                      # camera-only engine: radar not used
+            radars["A_node_radar"] = np.zeros((0, 8), np.float32)
+        else:
+            if t in feats:
+                radars["A_node_radar"] = feats[t]
+            sel = [i for i in select_causal(ts, t, 5) if (t - ts[i]) * 1e-6 <= 0.5]
+            sel = [i for k, i in enumerate(sel) if i == sel[0] + k]
+            radars["B_python_radar"] = build_radar_features([sweeps[i] for i in sel], world_from_ego[t], t)
         frames += 1
         node_dets += len(nd)
         for name, radar in radars.items():
-            ref = run(chw, Ks, cam_mount[t], radar)
+            ref = run(chw, Ks, cam_mount[t], radar, model)
             u5, dist = match(nd, ref, 0.05)
             u50, dist50 = match(nd, ref, 0.5)
             r = res[name]
@@ -209,10 +246,14 @@ def main() -> None:
 
     print(f"\nC++ fusion_trt node vs Python pipeline (same engine) on {frames} images, {node_dets} node detections "
           f"(score >= {SCORE}); publishers {max_pub}")
+    print(f"  perception path per frame (node): fusion {per_model[0]}, radar-only {per_model[1]}, camera-only "
+          f"{per_model[2]}, none {per_model[3]} ({none_with_dets} 'none' frames with detections; {scan_only} radar-only "
+          f"frames without an image)")
     print(f"  typed /perception/objects: {typed['frames']} frames, {typed['object_mismatch']} differ from the markers, "
           f"covariance max relative error {typed['cov_max_rel_err']:.1e} vs the conformal table")
     out_res = {"bag": str(bag), "frames": frames, "node_detections": node_dets, "publishers": max_pub,
-               "typed_output": typed, "comparisons": {}}
+               "typed_output": typed, "frames_per_model": {["fusion", "radar", "camera", "none"][k]: v for k, v in per_model.items()},
+               "none_frames_with_detections": none_with_dets, "radar_frames_without_image": scan_only, "comparisons": {}}
     for name, r in res.items():
         d = np.asarray(r["dist"])
         summ = {"reference_detections": r["ref_dets"], "unmatched_at_5cm": r["un5cm"], "unmatched_at_0.5m": r["un50cm"],

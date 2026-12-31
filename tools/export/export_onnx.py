@@ -1,4 +1,8 @@
-"""Export the frozen fusion model to ONNX and verify it on real validation frames (Week 9, step 1).
+"""Export a model to ONNX and verify it on real validation frames (Week 9, step 1; fallback models Step 76).
+
+--model fusion (default, frozen v0.2), radar (radar-only fallback, RadarBaseline) or camera (camera-only
+fallback, CameraLSS); the single-sensor models keep their own inputs (radar: points, point_mask; camera:
+image, K, ego_from_cam).
 
 1. Loads the frozen checkpoint and wraps it in rcf.export.deploy_model.DeployableFusion (static operations,
    same weights).
@@ -10,6 +14,7 @@
 
 Example (inside the dev container):
     python tools/export/export_onnx.py
+    python tools/export/export_onnx.py --model radar --checkpoint checkpoints/radar_baseline/best.pt --version radar_v0.2
 """
 from __future__ import annotations
 
@@ -30,12 +35,15 @@ import torch  # noqa: E402
 
 from rcf.data.front_zone import CLASS_GROUPS  # noqa: E402
 from rcf.data.sample_cache import iter_shard, list_shards  # noqa: E402
-from rcf.export.deploy_model import MAX_POINTS, DeployableFusion, pad_points  # noqa: E402
+from rcf.export.deploy_model import MAX_POINTS, DeployableCamera, DeployableFusion, DeployableRadar, pad_points  # noqa: E402
+from rcf.models.camera_lss import CameraLSS  # noqa: E402
 from rcf.models.centerpoint_head import decode  # noqa: E402
 from rcf.models.fusion import FusionBEV  # noqa: E402
+from rcf.models.radar_baseline import RadarBaseline  # noqa: E402
 from rcf.train.cache_dataset import collate, record_to_sample  # noqa: E402
 
-INPUTS = ["image", "K", "ego_from_cam", "points", "point_mask"]
+ALL_INPUTS = ["image", "K", "ego_from_cam", "points", "point_mask"]
+MODEL_INPUTS = {"fusion": ALL_INPUTS, "radar": ["points", "point_mask"], "camera": ["image", "K", "ego_from_cam"]}
 
 
 def sha256(path: Path) -> str:
@@ -53,6 +61,7 @@ def deploy_inputs(batch, max_points):
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--model", choices=sorted(MODEL_INPUTS), default="fusion")
     ap.add_argument("--checkpoint", default="checkpoints/frozen/rcf_fusion_v0.2.pt")
     ap.add_argument("--version", default="v0.2")
     ap.add_argument("--cache", default="/datasets/cache/nuscenes_front_trainval_v1")
@@ -65,11 +74,26 @@ def main() -> None:
     out_path = ckpt_path.with_suffix(".onnx")
 
     ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=False)
-    gate = bool(ckpt.get("args", {}).get("gate", False))
-    model = FusionBEV(num_classes=len(CLASS_GROUPS), pretrained=False, gate=gate)
+    n_cls = len(CLASS_GROUPS)
+    if args.model == "fusion":
+        model = FusionBEV(num_classes=n_cls, pretrained=False, gate=bool(ckpt.get("args", {}).get("gate", False)))
+    elif args.model == "radar":
+        model = RadarBaseline(num_classes=n_cls)
+    else:
+        model = CameraLSS(num_classes=n_cls, pretrained=False)
     model.load_state_dict(ckpt["model"])
     model.eval()
-    deploy = DeployableFusion(model).eval()
+    deploy = {"fusion": DeployableFusion, "radar": DeployableRadar, "camera": DeployableCamera}[args.model](model).eval()
+    INPUTS = MODEL_INPUTS[args.model]
+    pick = [ALL_INPUTS.index(k) for k in INPUTS]
+
+    def reference(batch):
+        if args.model == "fusion":
+            return model(batch["image"], batch["cam_intrinsic"], batch["ego_from_cam"], batch["points"],
+                         batch["point_mask"])[:2]
+        if args.model == "radar":
+            return model(batch["points"], batch["point_mask"])[:2]
+        return model(batch["image"], batch["cam_intrinsic"], batch["ego_from_cam"])[:2]
 
     # real validation frames
     samples = []
@@ -80,7 +104,7 @@ def main() -> None:
                 break
         if len(samples) >= args.frames:
             break
-    example = deploy_inputs(collate(samples[:1]), args.max_points)
+    example = tuple(deploy_inputs(collate(samples[:1]), args.max_points)[i] for i in pick)
 
     t0 = time.time()
     torch.onnx.export(deploy, example, str(out_path), input_names=INPUTS, output_names=["heatmap", "regression"],
@@ -104,10 +128,9 @@ def main() -> None:
         batch = collate([s])
         if int(batch["point_mask"].sum()) > args.max_points:
             truncated += 1
-        inp = deploy_inputs(batch, args.max_points)
+        inp = tuple(deploy_inputs(batch, args.max_points)[i] for i in pick)
         with torch.no_grad():
-            hm_ref, reg_ref, _ = model(batch["image"], batch["cam_intrinsic"], batch["ego_from_cam"],
-                                       batch["points"], batch["point_mask"])
+            hm_ref, reg_ref = reference(batch)
         t = time.perf_counter()
         hm, reg = sess.run(None, {k: v.numpy() for k, v in zip(INPUTS, inp)})
         ort_ms.append((time.perf_counter() - t) * 1e3)
@@ -120,12 +143,12 @@ def main() -> None:
         if len(a) == len(b) and (len(a) == 0 or np.abs(a[:, :2] - b[:, :2]).max() < 1e-3):
             same_dets += 1
 
-    res = {"version": args.version, "onnx_file": str(out_path), "sha256": sha256(out_path),
+    res = {"version": args.version, "model": args.model, "onnx_file": str(out_path), "sha256": sha256(out_path),
            "source_checkpoint": str(ckpt_path), "source_sha256": sha256(ckpt_path), "opset": 18,
            "exporter": f"torch.onnx dynamo (torch {torch.__version__})", "nodes": len(graph.graph.node),
            "operators": ops,
-           "inputs": {"image": [1, 3, 448, 800], "K": [1, 3, 3], "ego_from_cam": [1, 4, 4],
-                      "points": [1, args.max_points, 8], "point_mask": [1, args.max_points]},
+           "inputs": {k: v for k, v in {"image": [1, 3, 448, 800], "K": [1, 3, 3], "ego_from_cam": [1, 4, 4],
+                      "points": [1, args.max_points, 8], "point_mask": [1, args.max_points]}.items() if k in INPUTS},
            "outputs": {"heatmap": [1, len(CLASS_GROUPS), 128, 128], "regression": [1, 10, 128, 128]},
            "verification": {"frames": len(samples), "max_abs_diff_heatmap": max_hm, "max_abs_diff_regression": max_reg,
                             "frames_identical_detections": same_dets, "frames_with_truncated_points": truncated,

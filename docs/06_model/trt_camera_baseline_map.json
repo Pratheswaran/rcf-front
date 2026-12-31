@@ -1,0 +1,38 @@
+{
+  "version": "camera_baseline",
+  "model": "camera",
+  "frames": 6019,
+  "stride": 1,
+  "activation_memory_mb": {
+    "fp32": 74.338816
+  },
+  "requirement": "REQ_SYS_003: mAP loss <= 1.0 point vs FP32",
+  "results": {
+    "pytorch_fp32": {
+      "mAP": 0.19047666957671638,
+      "loss_points": 0.0,
+      "pass": true,
+      "vru_recall_at_0.1fp": 0.1935528120713306,
+      "per_class_map": {
+        "car": 0.4202090281458979,
+        "truck_bus": 0.12660663256807908,
+        "pedestrian": 0.1519082174658939,
+        "cyclist": 0.06318280012699472
+      },
+      "engine": null
+    },
+    "fp32": {
+      "mAP": 0.1904867360080194,
+      "loss_points": -0.0010066431303024093,
+      "pass": true,
+      "vru_recall_at_0.1fp": 0.19300411522633745,
+      "per_class_map": {
+        "car": 0.42033138986221014,
+        "truck_bus": 0.12660558810509437,
+        "pedestrian": 0.1518565987280369,
+        "cyclist": 0.0631533673367361
+      },
+      "engine": "checkpoints/engines/rcf_camera_baseline_fp32.plan"
+    }
+  }
+}
