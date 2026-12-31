@@ -173,6 +173,8 @@ def main():
     ap.add_argument("--obj-pos-sigma", type=float, default=0.3, help="covariance given to GT objects (m)")
     ap.add_argument("--obj-vel-sigma", type=float, default=0.5, help="covariance given to GT objects (m/s)")
     ap.add_argument("--no-sensors", action="store_true", help="do not spawn camera and radar")
+    ap.add_argument("--chase-cam", default=None,
+                    help="directory: save a 10 Hz chase-camera view (JPEG + index.json with sim times) for videos")
     ap.add_argument("--brake-model", choices=("lag", "carla"), default="lag",
                     help="AEB braking: first-order lag model (ADR-0020) or CARLA's brake pedal physics")
     ap.add_argument("--brake-tau", type=float, default=0.2, help="brake build-up time constant (s)")
@@ -218,7 +220,7 @@ def main():
     tm.set_synchronous_mode(True)
     cmap = world.get_map()
     bl = world.get_blueprint_library()
-    actors, collisions = [], []
+    actors, collisions, chase_frames = [], [], []
     rep = {"map": a.map, "vehicle": a.vehicle, "dt": a.dt, "scenario": a.scenario,
            "controller": "autopilot" if a.autopilot else f"own (pure pursuit, {a.speed} m/s)",
            "objects_from_gt": a.objects_from_gt}
@@ -346,6 +348,25 @@ def main():
                 pass
 
         col.listen(on_collision)
+
+        if a.chase_cam:   # presentation only: a view from behind the ego car, not used by any check
+            cdir = pathlib.Path(a.chase_cam)
+            cdir.mkdir(parents=True, exist_ok=True)
+            chbp = bl.find("sensor.camera.rgb")
+            set_attrs(chbp, image_size_x=960, image_size_y=540, fov=90, sensor_tick=0.1)
+            chase = world.spawn_actor(chbp, carla.Transform(carla.Location(x=-7.0, z=3.0), carla.Rotation(pitch=-12.0)),
+                                      attach_to=ego)
+            actors.append(chase)
+
+            def on_chase(img):   # runs in a CARLA thread: never let an exception escape
+                try:
+                    name = f"{img.frame:06d}.jpg"
+                    img.save_to_disk(str(cdir / name))
+                    chase_frames.append({"frame": int(img.frame), "t": float(img.timestamp), "file": name})
+                except Exception:   # noqa: BLE001
+                    pass
+
+            chase.listen(on_chase)
 
         R_opt = np.array([[0, 0, 1], [-1, 0, 0], [0, -1, 0]], float)  # columns: camera x, y, z in base_link
         yaw = math.radians(RADAR_YAW_DEG)
@@ -682,6 +703,8 @@ def main():
     out.write_text(json.dumps(rep, indent=2))
     if timeline:
         out.with_name(out.stem + "_timeline.json").write_text(json.dumps(timeline))
+    if a.chase_cam:
+        pathlib.Path(a.chase_cam, "index.json").write_text(json.dumps(sorted(chase_frames, key=lambda f: f["t"])))
     g = rep["geometry"]
     pathlib.Path(a.params_out).write_text(
         "# ego_motion calibration for the simulated vehicle, written by tools/carla/sim_driver.py\n"

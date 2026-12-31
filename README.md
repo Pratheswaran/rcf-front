@@ -12,6 +12,10 @@
 
 *Validation drive (never seen in training). Left: front camera, predicted 3D boxes (colour = class) and ground truth (dashed). Right: bird's-eye view with radar points, velocity arrows and speeds. Ego speed from vehicle CAN.*
 
+![CARLA closed loop: stopped car ahead at 60 km/h; TTC-only staging collides at 23 km/h, the v1.0 logic stops 6.0 m short](docs/assets/aeb_60kph.gif)
+
+*CARLA closed loop, stopped car ahead at 60 km/h: same scenario, car and brake model; only the AEB decision logic differs. Left: TTC-only staging, collision at 23 km/h. Right: v1.0 required-deceleration staging + path gate, stops 6.0 m short. Object level (ground-truth objects through the C++ tracker and AEB nodes); every number from the recorded runs. Rendered in CARLA 0.9.16 (MIT code, CC-BY assets).*
+
 ## In 30 seconds
 - **Perception that knows when it is degraded:** camera-radar BEV fusion (mAP 0.376 vs 0.189 camera / 0.121 radar) with an independent C++ safety monitor that switches to radar-only or camera-only TensorRT engines on a sensor loss, and to warnings only on degraded input.
 - **Production chain, proven equal to the reference:** every C++ node is checked against the Python reference by golden files and on replayed real drives (detections identical 1,579 / 1,579; tracker to 2.4e-12; image pipeline bit-identical to Pillow). TensorRT mixed FP16 costs 0.03 mAP points at 3.5 ms.

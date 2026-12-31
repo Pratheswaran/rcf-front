@@ -17,7 +17,8 @@ trap 'docker stop carla >/dev/null 2>&1 || true' EXIT
 
 docker run --rm --net=host --ipc=host --user "$(id -u):$(id -g)" -e HOME=/tmp \
   -e PYTHONPATH=/workspace/perception -v "$PWD":/workspace -w /workspace \
-  -e SPEED="$SPEED" -e TAG="$TAG" -e FRONT="$FRONT" -e LEAD="${LEAD:-200}" rcf-front-dev:latest bash -c '
+  -e SPEED="$SPEED" -e TAG="$TAG" -e FRONT="$FRONT" -e LEAD="${LEAD:-200}" \
+  -e AEB_ARGS="${AEB_ARGS:-}" -e CHASE="${CHASE:-}" rcf-front-dev:latest bash -c '
   source /opt/ros/humble/setup.bash
   source ros2_ws/install/setup.bash
   L=outputs/carla
@@ -26,12 +27,13 @@ docker run --rm --net=host --ipc=host --user "$(id -u):$(id -g)" -e HOME=/tmp \
   P1=$!
   ros2_ws/install/rcf_tracker/lib/rcf_tracker/tracker_node --ros-args -p ego_front_x:=$FRONT > $L/${TAG}_tracker.log 2>&1 &
   P2=$!
-  ros2_ws/install/rcf_aeb_demo/lib/rcf_aeb_demo/aeb_node > $L/${TAG}_aeb.log 2>&1 &
+  # AEB_ARGS: extra aeb_node parameters (e.g. "-p use_required_decel:=false"); CHASE: chase-camera directory
+  ros2_ws/install/rcf_aeb_demo/lib/rcf_aeb_demo/aeb_node ${AEB_ARGS:+--ros-args $AEB_ARGS} > $L/${TAG}_aeb.log 2>&1 &
   P3=$!
   sleep 3
   python tools/carla/sim_driver.py --scenario stopped_lead --objects-from-gt --no-sensors --realtime \
     --speed "$SPEED" --lead-distance "$LEAD" --duration 40 --out $L/${TAG}.json \
-    --params-out $L/ego_motion_carla_check.yaml > $L/${TAG}_driver.log 2>&1 || echo "DRIVER FAILED (see $L/${TAG}_driver.log)"
+    --params-out $L/ego_motion_carla_check.yaml ${CHASE:+--chase-cam $CHASE} > $L/${TAG}_driver.log 2>&1 || echo "DRIVER FAILED (see $L/${TAG}_driver.log)"
   for P in $P3 $P2 $P1; do kill -TERM $P 2>/dev/null || true; done
   sleep 1; kill -9 $P3 $P2 $P1 2>/dev/null || true
   python tools/carla/plot_scenario.py --run $L/${TAG}.json' 2>&1 \
